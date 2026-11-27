@@ -1,0 +1,208 @@
+import Foundation
+import Combine
+import SwiftUI
+
+struct CrowManifest: Codable {
+    var schema: Int
+    var apps: [CrowAppEntry]
+}
+
+struct CrowAppEntry: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let developer: String?
+    let summary: String
+    let description: String
+    let icon: URL?
+    let hero: URL?
+    let screenshots: [URL]?
+    let version: String
+    /// Integer that only goes up. Should equal the IPA's CFBundleVersion.
+    let build: Int
+    /// CFBundleIdentifier inside the IPA; matched against LiveContainer's installed apps.
+    let bundleID: String
+    let ipa: URL
+    let size: Int64?
+    let changelog: String?
+}
+
+enum CrowAppStatus { case notInstalled, installed, update }
+
+enum CrowDefaults {
+    static let manifestKey = "crow.manifestURL"
+    static let manifestURL = "https://raw.githubusercontent.com/Worrcc/crow-lc/main/apps.json"
+    static let installedKey = "crow.installedBuilds"
+}
+
+/// Manifest loading plus the hooks into LiveContainer. See docs/CROW_DESIGN.md.
+@MainActor
+final class CrowStore: ObservableObject {
+    static let shared = CrowStore()
+
+    @Published private(set) var apps: [CrowAppEntry] = []
+    @Published private(set) var source = "nothing"
+    @Published private(set) var lastError: String?
+    /// Error or info shown as an alert in the Library.
+    @Published var message: String?
+    /// App currently being downloaded by Crow.
+    @Published private(set) var busyID: String?
+
+    /// Builds Crow installed, keyed by bundle id (used when CFBundleVersion is not an integer).
+    private var recorded: [String: Int] = UserDefaults.standard.dictionary(forKey: CrowDefaults.installedKey) as? [String: Int] ?? [:]
+    /// Install handed to LC that has not shown up in LC's app list yet.
+    private var pending: (bundleID: String, build: Int, start: Date, file: URL)?
+    private var refreshing = false
+    private var watcher: AnyCancellable?
+
+    private var model: SharedModel { DataManager.shared.model }
+
+    private var cacheFile: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("crow-apps.json")
+    }
+
+    private init() {
+        watcher = model.$apps.combineLatest(model.$hiddenApps)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] apps, hidden in self?.checkPending(apps + hidden) }
+    }
+
+    // MARK: manifest
+
+    func refresh() async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        do {
+            let text = (UserDefaults.standard.string(forKey: CrowDefaults.manifestKey) ?? CrowDefaults.manifestURL)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: text), url.scheme == "https" || url.scheme == "http" else {
+                throw "Manifest URL is not a valid http(s) URL."
+            }
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw "Manifest download failed (HTTP \(http.statusCode))."
+            }
+            let manifest = try Self.decode(data)
+            try? data.write(to: cacheFile, options: .atomic)
+            apply(manifest, from: "remote")
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+            if let data = try? Data(contentsOf: cacheFile), let manifest = try? Self.decode(data) {
+                apply(manifest, from: "cache")
+            } else if let url = Bundle.main.url(forResource: "apps", withExtension: "json"),
+                      let data = try? Data(contentsOf: url), let manifest = try? Self.decode(data) {
+                apply(manifest, from: "bundled")
+            }
+        }
+    }
+
+    private static func decode(_ data: Data) throws -> CrowManifest {
+        let manifest = try JSONDecoder().decode(CrowManifest.self, from: data)
+        guard manifest.schema == 1 else { throw "Unsupported manifest schema \(manifest.schema)." }
+        return manifest
+    }
+
+    private func apply(_ manifest: CrowManifest, from source: String) {
+        apps = manifest.apps
+        self.source = source
+    }
+
+    // MARK: LiveContainer state
+
+    /// LC's installed app with this bundle id (visible or hidden).
+    func lcApp(_ app: CrowAppEntry) -> LCAppModel? {
+        (model.apps + model.hiddenApps).first { $0.appInfo.bundleIdentifier() == app.bundleID }
+    }
+
+    /// CFBundleVersion of the installed app if it is an integer, else the build Crow recorded installing.
+    func installedBuild(_ app: CrowAppEntry) -> Int? {
+        guard let lc = lcApp(app) else { return nil }
+        if let path = lc.appInfo.bundlePath(),
+           let info = NSDictionary(contentsOfFile: (path as NSString).appendingPathComponent("Info.plist")),
+           let version = info["CFBundleVersion"] as? String, let build = Int(version) {
+            return build
+        }
+        return recorded[app.bundleID]
+    }
+
+    func status(_ app: CrowAppEntry) -> CrowAppStatus {
+        guard lcApp(app) != nil else { return .notInstalled }
+        // Unknown build (not installed by Crow, non-numeric CFBundleVersion): offer the update so the state becomes known.
+        guard let build = installedBuild(app) else { return .update }
+        return build < app.build ? .update : .installed
+    }
+
+    // MARK: actions
+
+    /// Downloads the IPA with LC's DownloadHelper, then hands the file to LC's own install routine
+    /// (Apps tab deep link, the same path `livecontainer://install` takes). `replace` skips LC's
+    /// "replace / install as new" question for this bundle id.
+    func install(_ app: CrowAppEntry, replace: Bool, downloader: DownloadHelper) async {
+        guard busyID == nil, !downloader.isDownloading else { return }
+        if model.multiLCStatus == 2 {
+            message = "This is a secondary LiveContainer. Install apps from the primary one."
+            return
+        }
+        busyID = app.id
+        defer { busyID = nil }
+
+        let fm = FileManager.default
+        // the manifest id ends up in a file name: keep it to safe characters
+        let safeID = String(app.id.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" })
+        let file = fm.temporaryDirectory.appendingPathComponent("Crow-\(safeID.isEmpty ? "app" : safeID).ipa")
+        try? fm.removeItem(at: file)
+        do {
+            try await downloader.download(url: app.ipa, to: file)
+        } catch {
+            if !downloader.cancelled {
+                message = "Download of \(app.name) failed: \(error.localizedDescription)"
+            }
+            try? fm.removeItem(at: file)
+            return
+        }
+        if downloader.cancelled {
+            try? fm.removeItem(at: file)
+            return
+        }
+        guard fm.fileExists(atPath: file.path) else {
+            message = "Download of \(app.name) failed: no file was saved."
+            return
+        }
+
+        pending = (app.bundleID, app.build, Date(), file)
+        model.crowAutoReplaceBundleID = replace ? app.bundleID : nil
+        // tab first: LCAppListView only takes deep links while the Apps tab is selected
+        model.selectedTab = .apps
+        model.deepLink = file
+    }
+
+    /// LC's own launch path (Face ID for locked apps, JIT, multitask), via the Apps tab.
+    func play(_ app: CrowAppEntry) {
+        guard let lc = lcApp(app), let folder = lc.appInfo.relativeBundlePath else {
+            message = "\(app.name) is not installed in LiveContainer."
+            return
+        }
+        var c = URLComponents()
+        c.scheme = "livecontainer"
+        c.host = "livecontainer-launch"
+        c.queryItems = [URLQueryItem(name: "bundle-name", value: folder)]
+        guard let url = c.url else { return }
+        model.selectedTab = .apps
+        model.deepLink = url
+    }
+
+    /// Records the build once LC has added the app; if LC refused or the user cancelled, this never fires.
+    private func checkPending(_ installed: [LCAppModel]) {
+        guard let p = pending else { return }
+        let landed = installed.contains {
+            $0.appInfo.bundleIdentifier() == p.bundleID && ($0.appInfo.installationDate ?? .distantPast) >= p.start
+        }
+        guard landed else { return }
+        recorded[p.bundleID] = p.build
+        UserDefaults.standard.set(recorded, forKey: CrowDefaults.installedKey)
+        try? FileManager.default.removeItem(at: p.file)
+        pending = nil
+    }
+}

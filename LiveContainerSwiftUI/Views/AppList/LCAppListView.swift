@@ -589,6 +589,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     func installIpaFile(_ url:URL) async throws {
         let fm = FileManager()
+        let crowAutoReplaceBundleID = sharedModel.crowAutoReplaceBundleID
+        sharedModel.crowAutoReplaceBundleID = nil
         
         let installProgress = Progress.discreteProgress(totalUnitCount: 100)
         self.installProgressPercentage = 0.0
@@ -665,7 +667,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 self.installOptions.append(AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app))
             }
 
-            guard let installOptionChosen = await installReplaceAlert.open() else {
+            // Crow update: replace the existing app silently instead of asking
+            var chosenOption : AppReplaceOption? = nil
+            if crowAutoReplaceBundleID == newAppInfo.bundleIdentifier(), let app = sameBundleIdApp.first {
+                chosenOption = AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app)
+            }
+            if chosenOption == nil {
+                chosenOption = await installReplaceAlert.open()
+            }
+            guard let installOptionChosen = chosenOption else {
                 // user cancelled
                 self.installprogressVisible = false
                 try fm.removeItem(at: payloadPath)

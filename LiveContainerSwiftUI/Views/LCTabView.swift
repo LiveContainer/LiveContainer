@@ -23,6 +23,11 @@ struct LCTabView: View {
     
     var body: some View {
         TabView(selection: $sharedModel.selectedTab) {
+            CrowLibraryView()
+                .tabItem {
+                    Label("Library", systemImage: "square.grid.2x2.fill")
+                }
+                .tag(LCTabIdentifier.crow)
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCSourcesView()
                     .tabItem {

@@ -53,8 +53,10 @@ struct LCPath {
 }
 
 class SharedModel: ObservableObject {
-    @Published var selectedTab: LCTabIdentifier = .apps
+    @Published var selectedTab: LCTabIdentifier = .crow
     @Published var deepLink: URL?
+    // Crow: bundle id whose next install replaces the existing app without asking (read once by installIpaFile)
+    var crowAutoReplaceBundleID: String?
     
     @Published var isHiddenAppUnlocked = false
     @Published var developerMode = false
@@ -305,6 +307,7 @@ extension NSNotification {
 }
 
 public enum LCTabIdentifier: Hashable {
+    case crow
     case sources
     case apps
     case tweaks

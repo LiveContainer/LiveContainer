@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "apps": [
+    {
+      "id": "minecraft-horizon",
+      "name": "Minecraft Horizon",
+      "developer": "YOU",
+      "summary": "Minecraft 26.3, rewritten in Rust, running natively on iPhone.",
+      "description": "An iOS port of Horizon, the Rust rewrite of Minecraft Java 26.3. Touch controls, Metal rendering and mod support.",
+      "icon": "https://github.com/YOU/horizon-ios/raw/main/assets/icon.png",
+      "hero": "https://github.com/YOU/horizon-ios/raw/main/assets/hero.png",
+      "screenshots": [],
+      "version": "0.1.0",
+      "build": 1,
+      "bundleID": "io.github.worrcc.horizon",
+      "ipa": "https://github.com/YOU/horizon-ios/releases/download/latest/Horizon.ipa",
+      "size": 52428800,
+      "changelog": "First Crow release."
+    }
+  ]
+}

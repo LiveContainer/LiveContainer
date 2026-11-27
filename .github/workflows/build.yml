@@ -29,7 +29,9 @@ jobs:
           xcodebuild archive -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj \
             -sdk iphoneos -arch arm64 -configuration Release | xcpretty
       - name: Create IPA
-        run: sh .github/build_github.sh
+        run: |
+          sh .github/build_github.sh
+          unzip -l Crow.ipa | grep -q 'LiveContainer.app/apps.json'
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

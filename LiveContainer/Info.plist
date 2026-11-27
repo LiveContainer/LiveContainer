@@ -7,7 +7,7 @@
 	<key>MusicHapticsSupported</key>
 	<true/>
 	<key>CFBundleDisplayName</key>
-	<string>LiveContainer</string>
+	<string>Crow</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -47,6 +47,14 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>livecontainer</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.crow.urlscheme</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>crow</string>
 			</array>
 		</dict>
 	</array>

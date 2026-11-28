@@ -251,3 +251,9 @@ Open Xcode, edit `DEVELOPMENT_TEAM[config=Debug]` in `xcconfigs/Global.xcconfig`
 - @slds1 for dynamic color feature
 - @Vishram1123 for iOS 26+ JIT Script Support
 - @StephenDev0 for AltStore source support
+
+## Update Crow from SideStore
+
+Add the source in SideStore (Sources → +): `https://raw.githubusercontent.com/Worrcc/crow-lc/main/source.json`
+(or open `sidestore://source?url=https://raw.githubusercontent.com/Worrcc/crow-lc/main/source.json`).
+Every CI build on `main` stamps a new version (`<LC version>.<run number>`) and rewrites `source.json`.

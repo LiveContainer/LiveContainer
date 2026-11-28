@@ -48,3 +48,13 @@ jobs:
           gh release delete latest --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           gh release create latest Crow.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Crow (latest)" --notes "Unsigned build of ${GITHUB_SHA}. Sideload with SideStore." --prerelease
+      - name: Update SideStore source
+        if: github.ref == 'refs/heads/main'
+        run: |
+          python3 .github/make_source.py "$(cat version.txt)" Crow.ipa
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add source.json
+          git commit -m "Update source to $(cat version.txt) [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main

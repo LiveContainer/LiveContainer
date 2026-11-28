@@ -1,0 +1,34 @@
+{
+  "saves": {
+    "id": "worlds",
+    "split": "folders",
+    "lock": "session.lock",
+    "include": [
+      "**"
+    ],
+    "exclude": [
+      "session.lock",
+      "**/*_new",
+      "**/.DS_Store",
+      "**/._*",
+      "**/Thumbs.db"
+    ]
+  },
+  "files": [
+    "Zebra.txt",
+    "data/minecraft/raids.dat",
+    "dimensions/minecraft/overworld/region/r.0.0.mca",
+    "empty.bin",
+    "level.dat",
+    "Über/ä.txt"
+  ],
+  "sha256": "1695f2b52f9c51923636055062f2f13e0838b104df8ed24eed37e2e0682a9f31",
+  "size": 4812,
+  "streamKeys": {
+    "New World (1)": "w-189e1656179a6b48",
+    "New World": "w-411b5590ae9bc2b5",
+    "Wörld": "w-a4be8508e53d0056",
+    "Wörld": "w-a4be8508e53d0056"
+  },
+  "note": "world/ zipped with these saves rules must give expected.zip byte for byte (sha256/size). Stream keys: w- + 16 hex of sha256(UTF-8(NFC(name))); the last two names are NFC and NFD of the same text. Checked against Python zipfile and an independent Python sha256/NFC computation."
+}

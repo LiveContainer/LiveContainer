@@ -30,7 +30,8 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild archive -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj \
-            -sdk iphoneos -arch arm64 -configuration Release | xcpretty
+            -sdk iphoneos -arch arm64 -configuration Release 2>&1 | tee xcodebuild.log | xcpretty \
+            || { grep -E "error:|error [A-Z]|fatal" xcodebuild.log | sort -u | head -60; exit 1; }
       - name: Create IPA
         run: |
           sh .github/build_github.sh

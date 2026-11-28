@@ -123,7 +123,8 @@ final class CrowStore: ObservableObject {
         guard let lc = lcApp(app) else { return nil }
         if let path = lc.appInfo.bundlePath(),
            let info = NSDictionary(contentsOfFile: (path as NSString).appendingPathComponent("Info.plist")),
-           let version = info["CFBundleVersion"] as? String, let build = Int(version) {
+           let version = info["CFBundleVersion"] as? String,
+           let build = Int(version) ?? Int(version.split(separator: ".").last ?? "") { // "0.2.0.91" -> 91
             return build
         }
         return recorded[app.bundleID]

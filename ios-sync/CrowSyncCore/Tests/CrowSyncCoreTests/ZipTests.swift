@@ -52,6 +52,43 @@ final class ZipTests: XCTestCase {
         XCTAssertEqual(c.value, 0xCBF4_3926)
     }
 
+    func testRustCompatibilityVector() throws {
+        let dir = fixture.appendingPathComponent("../../desktop/crates/crow-core/tests/vectors/zip-store-v1").standardizedFileURL
+        let expected = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("expected.json"))) as! [String: Any]
+        let files = try scanFiles(dir.appendingPathComponent("world"), worldGlobs)
+        XCTAssertEqual(files.map(\.path), expected["files"] as? [String])
+        let out = tempDir().appendingPathComponent("rust.zip")
+        let sum = try ZipStore.write(files, to: out)
+        XCTAssertEqual(sum.sha256, expected["sha256"] as? String)
+        XCTAssertEqual(sum.size, (expected["size"] as? NSNumber)?.int64Value)
+        XCTAssertEqual(try Data(contentsOf: out), try Data(contentsOf: dir.appendingPathComponent("expected.zip")))
+        for (name, key) in expected["streamKeys"] as! [String: String] {
+            XCTAssertEqual(streamKey(folder: name), key)
+        }
+    }
+
+    func testMalformedZIP64IsRefused() throws {
+        let src = tempDir()
+        writeFile(src, "a", "content")
+        let zip = tempDir().appendingPathComponent("bad.zip")
+        try ZipStore.write(try scanFiles(src, worldGlobs), to: zip, limit: 1, entryLimit: 1)
+        let original = try Data(contentsOf: zip)
+        let central = original.range(of: Data([0x50, 0x4b, 0x01, 0x02]))!.lowerBound
+        let end = original.range(of: Data([0x50, 0x4b, 0x06, 0x06]))!.lowerBound
+        for offset in [central + 46 + 1 + 2, end + 32, end + 40, end + 48] {
+            var bad = original
+            // An empty ZIP64 extra with required fields, or integers greater than Int64.max.
+            if offset == central + 49 {
+                bad[offset] = 0
+                bad[offset + 1] = 0
+            } else {
+                for i in 0..<8 { bad[offset + i] = 0xff }
+            }
+            try bad.write(to: zip)
+            XCTAssertThrowsError(try ZipStore.extract(zip, to: tempDir(), globs: worldGlobs))
+        }
+    }
+
     /// Same folder -> same bytes as the independent Python writer (sync-fixtures/zip-store-v1/make_expected.py).
     func testDeterminismFixture() throws {
         let expected = try String(contentsOf: fixture.appendingPathComponent("expected.sha256")).split(separator: " ")

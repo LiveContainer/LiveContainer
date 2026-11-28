@@ -3,6 +3,7 @@ import SwiftUI
 import Security
 import CryptoKit
 import CrowSyncCore
+import Network
 
 /// The manifest's optional `saves` key (docs/SYNC.md section 1). Decoding is lenient so a bad entry never breaks the library.
 struct CrowSaves: Codable, Hashable {
@@ -14,13 +15,13 @@ struct CrowSaves: Codable, Hashable {
     let paths: [String: String]
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        split = (try? c.decodeIfPresent(String.self, forKey: .split)) ?? ""
-        lock = (try? c.decodeIfPresent(String.self, forKey: .lock)) ?? nil
-        include = (try? c.decodeIfPresent([String].self, forKey: .include)) ?? []
-        exclude = (try? c.decodeIfPresent([String].self, forKey: .exclude)) ?? []
-        paths = (try? c.decodeIfPresent([String: String].self, forKey: .paths)) ?? [:]
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c?.decodeIfPresent(String.self, forKey: .id)) ?? ""
+        split = (try? c?.decodeIfPresent(String.self, forKey: .split)) ?? ""
+        lock = (try? c?.decodeIfPresent(String.self, forKey: .lock)) ?? nil
+        include = (try? c?.decodeIfPresent([String].self, forKey: .include)) ?? []
+        exclude = (try? c?.decodeIfPresent([String].self, forKey: .exclude)) ?? []
+        paths = (try? c?.decodeIfPresent([String: String].self, forKey: .paths)) ?? [:]
     }
 }
 
@@ -99,7 +100,7 @@ enum CrowSyncBadge: Equatable {
     var color: Color {
         switch self {
         case .synced: return .crowGreenText
-        case .conflict, .error: return .orange
+        case .conflict, .error: return .crowWarning
         case .syncing: return .crowBlue
         default: return .crowDim
         }
@@ -120,6 +121,7 @@ enum CrowSyncBadge: Equatable {
 
 /// Pre-Play sync shown by the launch cover.
 struct CrowPlaySync: Equatable {
+    let id = UUID()
     let app: CrowAppEntry
     var phase: SyncPhase = .checking
     var done: Int64 = 0
@@ -167,7 +169,9 @@ final class CrowSync: ObservableObject {
     @Published private(set) var settingsVersion = 0
 
     private var inFlight = Set<String>()
-    private var recovered = Set<String>()
+    private var syncTasks: [String: Task<Void, Never>] = [:]
+    private let network = NWPathMonitor()
+    private var online: Bool?
     private var playTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var retryAttempt = 0
@@ -177,6 +181,10 @@ final class CrowSync: ObservableObject {
         for (id, t) in defaults.dictionary(forKey: CrowSyncKeys.lastSynced) as? [String: Double] ?? [:] {
             badges[id] = .synced(Date(timeIntervalSince1970: t))
         }
+        network.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in self?.online = path.status == .satisfied }
+        }
+        network.start(queue: DispatchQueue(label: "crow.sync.network"))
     }
 
     // MARK: settings
@@ -227,6 +235,7 @@ final class CrowSync: ObservableObject {
         if on { set.insert(app.id) } else { set.remove(app.id) }
         defaults.set(Array(set).sorted(), forKey: CrowSyncKeys.enabledApps)
         settingsVersion += 1
+        if !on { syncTasks[app.id]?.cancel() }
         if on { Task { await syncApp(app, reason: .manual) } }
     }
 
@@ -238,6 +247,9 @@ final class CrowSync: ObservableObject {
     /// Saves the form, stores the key in the Keychain and runs the connection test; sync turns on only if it passes.
     func testConnection(endpoint: String, region: String, bucket: String, prefix: String, deviceName: String,
                         keyId: String, secret: String) async -> (ok: Bool, message: String) {
+        disable()
+        // Let a synchronous file swap finish before changing its storage configuration.
+        for task in Array(syncTasks.values) { await task.value }
         let t = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
         var endpoint = t(endpoint)
         while endpoint.hasSuffix("/") { endpoint.removeLast() }
@@ -285,6 +297,9 @@ final class CrowSync: ObservableObject {
     func disable() {
         defaults.removeObject(forKey: CrowSyncKeys.verified)
         settingsVersion += 1
+        for task in syncTasks.values { task.cancel() }
+        retryTask?.cancel()
+        retryTask = nil
     }
 
     private func makeClient() throws -> S3Client {
@@ -316,11 +331,15 @@ final class CrowSync: ObservableObject {
     /// nil when the app has no container yet or uses an external (bookmarked) folder.
     func saveRoot(_ app: CrowAppEntry) -> URL? {
         guard let saves = app.saves, let rel = saves.paths["ios"], let lc = CrowStore.shared.lcApp(app) else { return nil }
-        let parts = rel.split(separator: "/")
-        guard !rel.hasPrefix("/"), !parts.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
+        let parts = rel.split(separator: "/", omittingEmptySubsequences: false)
+        guard !rel.contains("\\"), !rel.utf8.contains(0),
+              !parts.contains(where: { $0.isEmpty || $0 == ".." || $0 == "." }) else { return nil }
         guard let container = lc.uiSelectedContainer ?? lc.uiContainers.first(where: { $0.folderName == lc.uiDefaultDataFolder }) ?? lc.uiContainers.first,
               container.storageBookMark == nil else { return nil }
-        return parts.reduce(container.containerURL) { $0.appendingPathComponent(String($1)) }
+        let home = container.containerURL.resolvingSymlinksInPath().standardizedFileURL
+        let root = parts.reduce(home) { $0.appendingPathComponent(String($1)) }.resolvingSymlinksInPath().standardizedFileURL
+        guard root.path.hasPrefix(home.path + "/") else { return nil }
+        return root
     }
 
     func game(_ app: CrowAppEntry) throws -> GameConfig? {
@@ -336,6 +355,17 @@ final class CrowSync: ObservableObject {
 
     // MARK: running
 
+    /// A choice and an automatic sync must never replace the same save concurrently.
+    private func exclusively<T>(_ app: CrowAppEntry, _ work: () async throws -> T) async throws -> T {
+        while inFlight.contains(app.id) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try Task.checkCancellation()
+        inFlight.insert(app.id)
+        defer { inFlight.remove(app.id) }
+        return try await work()
+    }
+
     /// Crow launch / foreground / retry: sync every enabled app (the push after a game session happens here).
     func syncAll(_ reason: Reason) async {
         guard isEnabled else { return }
@@ -345,32 +375,48 @@ final class CrowSync: ObservableObject {
         for app in syncableApps {
             await syncApp(app, reason: reason)
         }
+        if !syncableApps.contains(where: { badges[$0.id] == .offline }) { retryAttempt = 0 }
     }
 
     /// Syncs every stream of one app. Never throws: the outcome lands in `badges`, `conflicts` and `deleted`.
     func syncApp(_ app: CrowAppEntry, reason: Reason) async {
         guard isEnabled, isOn(app) else { return }
-        while inFlight.contains(app.id) {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        let existing = syncTasks[app.id]
+        let task = existing ?? Task { @MainActor in
+            do {
+                try await exclusively(app) { await runSync(app, reason: reason) }
+            } catch { /* Cancelling Play also cancels a wait for another sync. */ }
         }
-        inFlight.insert(app.id)
-        defer { inFlight.remove(app.id) }
+        if existing == nil { syncTasks[app.id] = task }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if existing == nil { syncTasks[app.id] = nil }
+    }
+
+    private func runSync(_ app: CrowAppEntry, reason: Reason) async {
+        guard isEnabled, isOn(app) else { return }
+        guard online != false else {
+            badges[app.id] = .offline
+            scheduleRetry()
+            return
+        }
         let previous = badges[app.id]
         var badge = CrowSyncBadge.synced(Date())
         func worse(_ b: CrowSyncBadge) { if b.rank > badge.rank { badge = b } }
         do {
             guard let game = try game(app) else { return }
             let engine = try makeEngine()
-            if !recovered.contains(game.gameId) {
-                engine.recover(game) // crash recovery before this run's first sync of the game
-                recovered.insert(game.gameId)
-            }
+            engine.recover(game) // also recovers a failed swap from an earlier sync in this process
             badges[app.id] = .syncing
             let running = CrowStore.shared.lcApp(app)?.isAppRunning ?? false
             let progress = reason == .play ? playProgress() : nil
             for stream in try await engine.streams(game) {
+                try Task.checkCancellation()
                 // multitask mode: a stream without a lock is skipped while LC runs the app
-                if game.lock == nil && running && reason != .play {
+                if game.lock == nil && running {
                     if engine.hasLocalChanges(game, stream) { worse(.waiting) }
                     continue
                 }
@@ -389,7 +435,9 @@ final class CrowSync: ObservableObject {
                     conflicts.removeAll { $0.app.id == app.id && $0.conflict.stream.key == stream.key }
                 }
             }
-            retryAttempt = 0
+        } catch is CancellationError {
+            badges[app.id] = previous
+            return
         } catch SyncError.cancelled {
             badges[app.id] = previous
             return
@@ -417,7 +465,7 @@ final class CrowSync: ObservableObject {
         retryAttempt += 1
         retryTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard let self else { return }
+            guard !Task.isCancelled, let self else { return }
             self.retryTask = nil
             await self.syncAll(.retry)
         }
@@ -426,10 +474,11 @@ final class CrowSync: ObservableObject {
     /// Progress for the launch cover, at most ~10 updates a second.
     private func playProgress() -> SyncProgress {
         let throttle = CrowThrottle()
+        let request = play?.id
         return { [weak self] phase, done, total in
             guard throttle.pass(phase) else { return }
             Task { @MainActor in
-                guard let self, self.play != nil else { return }
+                guard let self, self.play != nil, self.play?.id == request else { return }
                 self.play?.phase = phase
                 self.play?.done = done
                 self.play?.total = total
@@ -443,22 +492,28 @@ final class CrowSync: ObservableObject {
     /// so this is the last chance. Offline or failing sync never blocks the game.
     func play(_ app: CrowAppEntry) {
         guard play == nil else { return }
-        guard isEnabled, isOn(app), saveRoot(app) != nil else {
+        let enabled = isEnabled && isOn(app) && saveRoot(app) != nil
+        guard enabled || inFlight.contains(app.id) || syncTasks[app.id] != nil else {
             CrowStore.shared.play(app)
             return
         }
-        play = CrowPlaySync(app: app)
+        if online == false || !enabled { syncTasks[app.id]?.cancel() }
+        let request = CrowPlaySync(app: app)
+        play = request
         let skip = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if !Task.isCancelled { self?.play?.canSkip = true }
+            if !Task.isCancelled, self?.play?.id == request.id { self?.play?.canSkip = true }
         }
         playTask = Task { [weak self] in
             guard let self else { return }
             await self.syncApp(app, reason: .play)
+            await self.syncTasks[app.id]?.value
+            _ = try? await self.exclusively(app) { () }
             skip.cancel()
-            guard self.play != nil else { return } // the user skipped or cancelled
+            guard !Task.isCancelled, self.play?.id == request.id else { return }
             self.play = nil
-            if let c = self.conflicts.first(where: { $0.app.id == app.id }) {
+            if self.online != false, self.badges[app.id] != .offline,
+               let c = self.conflicts.first(where: { $0.app.id == app.id }) {
                 self.shownConflict = c // choose first, then press Play again
                 return
             }
@@ -469,11 +524,15 @@ final class CrowSync: ObservableObject {
     /// "Play without syncing": stops the network part; a swap already running finishes first (launching ends Crow).
     func playWithoutSyncing() {
         guard let p = play else { return }
-        play = nil
+        play?.canSkip = false
         let task = playTask
         task?.cancel()
         Task {
             _ = await task?.value
+            // Wait for a choice already applying a save before LC replaces Crow's process.
+            _ = try? await exclusively(p.app) { () }
+            guard play?.id == p.id else { return }
+            play = nil
             CrowStore.shared.play(p.app)
         }
     }
@@ -488,15 +547,18 @@ final class CrowSync: ObservableObject {
     /// Returns a message to show, or nil when done.
     func resolve(_ item: CrowPendingConflict, _ choice: ConflictChoice) async -> String? {
         do {
-            let outcome = try await makeEngine().resolve(item.game, item.conflict, choice)
-            conflicts.removeAll { $0.id == item.id }
+            let outcome = try await exclusively(item.app) { try await makeEngine().resolve(item.game, item.conflict, choice) }
             switch outcome {
             case .conflict(let c):
-                conflicts.append(CrowPendingConflict(app: item.app, game: item.game, conflict: c))
+                conflicts.removeAll { $0.id == item.id }
+                let updated = CrowPendingConflict(app: item.app, game: item.game, conflict: c)
+                conflicts.append(updated)
+                shownConflict = updated
                 return "The other device changed it again. Choose again."
             case .inUse:
                 return "The save is in use. Close the game and try again."
             default:
+                conflicts.removeAll { $0.id == item.id }
                 await syncApp(item.app, reason: .manual)
                 return nil
             }
@@ -506,14 +568,23 @@ final class CrowSync: ObservableObject {
     }
 
     func downloadAgain(_ item: CrowPendingDeleted) async {
-        deleted.removeAll { $0.id == item.id }
-        _ = try? await makeEngine().downloadAgain(item.game, item.stream)
-        await syncApp(item.app, reason: .manual)
+        do {
+            let result = try await exclusively(item.app) { try await makeEngine().downloadAgain(item.game, item.stream) }
+            if result == .inUse { badges[item.app.id] = .inUse; return }
+            deleted.removeAll { $0.id == item.id }
+            await syncApp(item.app, reason: .manual)
+        } catch {
+            badges[item.app.id] = .error((error as? SyncError)?.description ?? error.localizedDescription)
+        }
     }
 
-    func stopSyncing(_ item: CrowPendingDeleted) {
-        deleted.removeAll { $0.id == item.id }
-        try? makeEngine().stopSyncing(item.game, item.stream)
+    func stopSyncing(_ item: CrowPendingDeleted) async {
+        do {
+            try await exclusively(item.app) { try makeEngine().stopSyncing(item.game, item.stream) }
+            deleted.removeAll { $0.id == item.id }
+        } catch {
+            badges[item.app.id] = .error((error as? SyncError)?.description ?? error.localizedDescription)
+        }
     }
 
     /// Pinned revisions of every stream of an app, for "Older versions".
@@ -530,7 +601,8 @@ final class CrowSync: ObservableObject {
     }
 
     func restore(_ app: CrowAppEntry, _ v: CrowOlderVersion) async throws {
-        _ = try await makeEngine().restore(v.game, v.stream, pin: v.pin)
+        let result = try await exclusively(app) { try await makeEngine().restore(v.game, v.stream, pin: v.pin) }
+        if result == .inUse { throw SyncError.io("The save is in use. Close the game and try again.") }
         await syncApp(app, reason: .manual)
     }
 

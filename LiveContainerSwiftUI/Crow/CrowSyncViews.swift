@@ -27,7 +27,9 @@ struct CrowLaunchCover: View {
                 CrowIconView(url: app?.icon, name: app?.name ?? "", size: 72)
                     .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
                 if let s = syncing {
-                    Text("Syncing saves…").font(.headline).foregroundColor(.white)
+                    Text("Launching \(s.app.name)…").font(.headline).foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                    Text("Syncing saves…").font(.subheadline).foregroundColor(.crowText)
                     CrowProgressLine(value: s.total > 0 && s.phase != .applying ? min(1, Double(s.done) / Double(s.total)) : nil, height: 6)
                         .frame(maxWidth: 240)
                     Text(detail(s)).font(.footnote).foregroundColor(.crowDim).monospacedDigit()
@@ -106,7 +108,7 @@ struct CrowSyncStatusCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Save sync").font(.footnote).foregroundColor(.crowDim)
-                    Text(badge.text).font(.subheadline.weight(.medium)).foregroundColor(badge == .conflict ? .orange : .crowText)
+                    Text(badge.text).font(.subheadline.weight(.medium)).foregroundColor(badge == .conflict ? .crowWarning : .crowText)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
@@ -155,6 +157,7 @@ struct CrowConflictSheet: View {
     @State private var working = false
     @State private var message: String?
     @State private var confirmDropPin = false
+    @State private var pinChoice = ConflictChoice.keepThis
 
     private var c: Conflict { item.conflict }
     private var isWorld: Bool { item.game.split == .folders }
@@ -174,17 +177,21 @@ struct CrowConflictSheet: View {
                     side(title: "Other device", device: c.remote.device.name, time: syncDate(iso: c.remote.createdAt),
                          size: c.remote.snapshot.size, build: c.remote.game?.build)
                     if let message {
-                        Text(message).font(.footnote).foregroundColor(.orange)
+                        Text(message).font(.footnote).foregroundColor(.crowWarning)
                     }
                     VStack(spacing: 8) {
                         Button("Keep this device") {
+                            pinChoice = .keepThis
                             if c.remote.pinned.count >= SyncEngine.maxPins { confirmDropPin = true } else { choose(.keepThis) }
                         }
                         .buttonStyle(CrowButton(kind: .install))
                         Button("Keep other device") { choose(.keepOther) }
                             .buttonStyle(CrowButton(kind: .tinted))
                         if isWorld {
-                            Button("Keep both") { choose(.keepBoth) }
+                            Button("Keep both") {
+                                pinChoice = .keepBoth
+                                if c.remote.pinned.count >= SyncEngine.maxPins { confirmDropPin = true } else { choose(.keepBoth) }
+                            }
                                 .buttonStyle(CrowButton(kind: .plain))
                         }
                     }
@@ -208,7 +215,7 @@ struct CrowConflictSheet: View {
                 }
             }
             .alert("Drop the oldest older version?", isPresented: $confirmDropPin) {
-                Button("Keep this device", role: .destructive) { choose(.keepThis) }
+                Button("Continue", role: .destructive) { choose(pinChoice) }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Crow keeps at most \(SyncEngine.maxPins) older versions. The oldest one will be deleted from your storage.")
@@ -271,7 +278,7 @@ struct CrowOlderVersionsView: View {
                     Text("Copies kept after a conflict. Restore puts one back on this device and uploads it as the newest version.")
                         .font(.footnote).foregroundColor(.crowDim)
                     if let error {
-                        Text(error).font(.footnote).foregroundColor(.orange)
+                        Text(error).font(.footnote).foregroundColor(.crowWarning)
                     }
                     if let versions {
                         if versions.isEmpty {
@@ -417,7 +424,7 @@ struct CrowSyncSettingsView: View {
                 if let result {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundColor(result.ok ? .crowGreenText : .orange)
+                            .foregroundColor(result.ok ? .crowGreenText : .crowWarning)
                             .accessibilityHidden(true)
                         Text(result.message)
                     }
@@ -441,7 +448,7 @@ struct CrowSyncSettingsView: View {
                 if sync.isEnabled {
                     Button("Turn sync off") { sync.disable() }
                         .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.orange)
+                        .foregroundColor(.crowWarning)
                         .frame(minHeight: 44)
                         .padding(.top, 4)
                 }

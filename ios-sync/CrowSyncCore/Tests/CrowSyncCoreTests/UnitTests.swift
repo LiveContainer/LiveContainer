@@ -117,6 +117,17 @@ final class GlobTests: XCTestCase {
     }
 }
 
+final class ConfigTests: XCTestCase {
+    func testLockMustStayInsideSave() throws {
+        for path in ["/session.lock", "../session.lock", "a/../../session.lock", "", "a\\b", "a\u{0}b"] {
+            XCTAssertThrowsError(try GameConfig(appId: "test", savesId: "save", split: "folders", lock: path,
+                                                 include: ["**"], exclude: [], root: tempDir()))
+        }
+        XCTAssertNoThrow(try GameConfig(appId: "test", savesId: "save", split: "folders", lock: "session.lock",
+                                        include: ["**"], exclude: [], root: tempDir()))
+    }
+}
+
 final class HeadTests: XCTestCase {
     let sample = """
     {
@@ -153,6 +164,13 @@ final class HeadTests: XCTestCase {
         XCTAssertTrue(obj["parent"] is NSNull)
         XCTAssertTrue(obj["encryption"] is NSNull)
         XCTAssertFalse(String(decoding: try h.encoded(), as: UTF8.self).contains("\\/"))
+    }
+
+    func testRejectsUnsafeRevisionPaths() {
+        for replacement in ["../other", "x/y", "x\\\\y", ""] {
+            let data = Data(sample.replacingOccurrences(of: "c2d3", with: replacement).utf8)
+            XCTAssertThrowsError(try Head.decode(data))
+        }
     }
 
     func testRefusesUnknown() {

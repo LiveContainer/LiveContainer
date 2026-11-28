@@ -24,6 +24,7 @@ extension Color {
     static let crowGreenDark = Color(crowHex: 0x1F8F47)
     /// Green text on an 18% green fill (pills): 4.7:1 on a card, crowGreen alone is 4.0:1.
     static let crowGreenText = Color(crowHex: 0x5AD283)
+    static let crowWarning = Color(crowHex: 0xFFB454)
     /// Hairlines inside cards.
     static let crowLine = Color(crowHex: 0x304052)
 }

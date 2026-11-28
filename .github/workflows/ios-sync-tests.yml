@@ -3,10 +3,6 @@ name: iOS sync tests
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'ios-sync/**'
-      - 'sync-fixtures/**'
-      - '.github/workflows/ios-sync-tests.yml'
 
 jobs:
   test:

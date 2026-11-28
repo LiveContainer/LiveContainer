@@ -177,6 +177,11 @@ public struct Head: Codable, Equatable {
         guard head.format <= 1 else { throw SyncError.unsupported("head.json format \(head.format)") }
         guard !head.encrypted else { throw SyncError.unsupported("encrypted head") }
         guard head.snapshot.format == "zip-store-v1" else { throw SyncError.unsupported("snapshot format \(head.snapshot.format)") }
+        // Revisions become staging directory names and snapshot paths; never accept path separators.
+        let revisions = [head.revision] + head.history + head.pinned.map(\.revision) + (head.parent.map { [$0] } ?? [])
+        guard revisions.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 } }) else {
+            throw SyncError.corruptSnapshot("unsafe revision")
+        }
         return head
     }
 

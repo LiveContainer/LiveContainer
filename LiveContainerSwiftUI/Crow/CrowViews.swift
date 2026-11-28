@@ -59,7 +59,7 @@ struct CrowLibraryView: View {
             .alert(deletedTitle, isPresented: Binding(get: { sync.deleted.first != nil }, set: { _ in })) {
                 if let item = sync.deleted.first {
                     Button("Download again") { Task { await sync.downloadAgain(item) } }
-                    Button("Stop syncing it", role: .destructive) { sync.stopSyncing(item) }
+                    Button("Stop syncing it", role: .destructive) { Task { await sync.stopSyncing(item) } }
                 }
             } message: {
                 Text("It is still in your storage. Nothing is deleted there.")

@@ -33,16 +33,42 @@ public final class URLSessionTransport: HTTPTransport {
     }
 
     private final class Box {
-        var task: URLSessionTask?
+        private let lock = NSLock()
+        private var task: URLSessionTask?
+        private var cancelled = false
         var observation: NSKeyValueObservation?
+
+        func start(_ task: URLSessionTask) {
+            lock.lock()
+            self.task = task
+            let shouldCancel = cancelled
+            lock.unlock()
+            if shouldCancel { task.cancel() } else { task.resume() }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let active = task
+            lock.unlock()
+            active?.cancel()
+        }
+
+        func finish() {
+            lock.lock()
+            task = nil
+            lock.unlock()
+            observation = nil
+        }
     }
 
     public func send(_ request: URLRequest, body: HTTPBody, downloadTo: URL?, progress: ((Int64) -> Void)?) async throws -> HTTPResponse {
+        try Task.checkCancellation()
         let box = Box()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<HTTPResponse, Error>) in
                 func finish(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
-                    box.observation = nil
+                    box.finish()
                     if let error { return cont.resume(throwing: error) }
                     guard let http = response as? HTTPURLResponse else { return cont.resume(throwing: URLError(.badServerResponse)) }
                     var headers = [String: String]()
@@ -82,11 +108,10 @@ public final class URLSessionTransport: HTTPTransport {
                         box.observation = task.observe(\.countOfBytesSent) { t, _ in progress(t.countOfBytesSent) }
                     }
                 }
-                box.task = task
-                task.resume()
+                box.start(task)
             }
         } onCancel: {
-            box.task?.cancel()
+            box.cancel()
         }
     }
 }
@@ -133,7 +158,8 @@ public final class S3Client {
     func request(_ method: String, _ key: String?, query: [(String, String)] = [], headers extra: [(String, String)] = []) -> URLRequest {
         var host = endpoint.host!
         if let port = endpoint.port { host += ":\(port)" }
-        var path = endpoint.path.hasSuffix("/") ? String(endpoint.path.dropLast()) : endpoint.path
+        let encodedPath = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+        var path = encodedPath.hasSuffix("/") ? String(encodedPath.dropLast()) : encodedPath
         path += "/" + SigV4.uriEncode(bucket)
         if let key {
             path += "/" + key.split(separator: "/", omittingEmptySubsequences: false).map { SigV4.uriEncode(String($0)) }.joined(separator: "/")
@@ -158,6 +184,7 @@ public final class S3Client {
     }
 
     func send(_ req: URLRequest, body: HTTPBody = .none, downloadTo: URL? = nil, progress: ((Int64) -> Void)? = nil) async throws -> HTTPResponse {
+        try Task.checkCancellation()
         let r: HTTPResponse
         do {
             r = try await transport.send(req, body: body, downloadTo: downloadTo, progress: progress)

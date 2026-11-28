@@ -9,9 +9,10 @@ The iOS side of [SYNC.md](SYNC.md). Setup of the bucket: [SYNC_SETUP.md](SYNC_SE
 | Sync core, no UI (SwiftPM package) | `ios-sync/CrowSyncCore` |
 | Tests (fake bucket, AWS vectors, zip fixture) | `ios-sync/CrowSyncCore/Tests/CrowSyncCoreTests` |
 | Shared zip determinism fixture | `sync-fixtures/zip-store-v1` (`world/`, `expected.sha256`, `expected.zip`, `make_expected.py`) |
+| Rust byte-compatibility fixture (read only) | `desktop/crates/crow-core/tests/vectors/zip-store-v1` |
 | App glue: settings, timing, badges, Keychain | `LiveContainerSwiftUI/Crow/CrowSync.swift` |
 | App screens: Sync settings, conflict sheet, Older versions, status card, launch cover | `LiveContainerSwiftUI/Crow/CrowSyncViews.swift` |
-| CI | `.github/workflows/ios-sync-tests.yml` (`swift test`, then an iOS build of the package) |
+| CI | `.github/workflows/ios-sync-tests.yml` (every push: `swift test`, then an iOS build of the package) |
 
 The app target links the package as a local Swift package: `LiveContainer.xcodeproj` has an
 `XCLocalSwiftPackageReference` to `ios-sync/CrowSyncCore`, and the `LiveContainerSwiftUI` framework target
@@ -49,8 +50,8 @@ depends on the `CrowSyncCore` product. New `Crow/*.swift` files need no project 
     engine deletes the orphan snapshot and decides again.
   - PULL: size and sha256 check, a safety backup (the newest 3 are kept), extraction to
     `<root>/../.crow-sync/new-<rev>/`, then the swap.
-  - Crash recovery: puts back `old-<rev>` and deletes `new-*`. It runs once per game per Crow run, before that
-    game's first sync.
+  - Crash recovery: puts back `old-<rev>` and deletes `new-*`. It runs before each game's sync, including
+    after a failed swap in the same Crow process.
   - GC: keeps `history[0..<3]` plus pins, and skips objects younger than 1 hour.
   - Conflict choices, "Download again" / "Stop syncing it", Restore and Delete for pinned versions.
   - World-in-use check: `flock(LOCK_EX|LOCK_NB)` on `<world>/<lock>`; the lock file is created if missing.
@@ -63,6 +64,9 @@ depends on the `CrowSyncCore` product. New `Crow/*.swift` files need no project 
 
   Anything else gives "does not support safe writes" and sync stays off.
 - Retry schedule: 5 s, 15 s, 60 s, then 5 min.
+- Remote revisions and lock paths are validated before they become local paths. Malformed ZIP64 fields,
+  overflowing integers, encrypted entries and inconsistent local headers are refused. Single-stream pulls
+  refuse existing directory symlinks instead of following them to unsynced files.
 
 **App**
 - Manifest: an optional `saves` key on each app (`CrowSaves`). It is additive and decoded leniently, so a
@@ -92,10 +96,14 @@ depends on the `CrowSyncCore` product. New `Crow/*.swift` files need no project 
     - **Play without syncing** appears after 3 s. It stops only the network part: a swap that has started
       finishes first, because launching ends Crow's process;
     - an offline or failed sync launches anyway;
+    - when the network monitor reports no connection, Play launches immediately;
     - a conflict opens the choice instead of launching.
   - **Crow launch and foreground**: syncs all enabled games, which pushes after a game session. Background
     time is used only through `beginBackgroundTask`.
   - **Multitask mode**: a stream without a `lock` (the Test App) is skipped while LC shows the app running.
+  - Automatic sync, manual sync and conflict/restore choices serialize per app. Skipping Play cancels a
+    shared network operation and waits for any file swap already applying. Cancelling an older Play
+    request cannot launch it after a newer request starts.
 - Launch cover (DESIGN_PASS finding 27): the app icon, "Launching <name>…" or "Syncing saves…", a progress
   line, and **Hide** / **Cancel** / **Play without syncing** buttons, all at least 44 pt.
 
@@ -120,8 +128,8 @@ depends on the `CrowSyncCore` product. New `Crow/*.swift` files need no project 
    - Try **Keep this device**, then **Older versions → Restore**, and **Keep other device**.
    - **Keep both** is shown only for games with one folder per save (Horizon worlds), as on desktop.
 6. Step 7, offline: in airplane mode, Play is not blocked and the badge shows `Offline – will retry`.
-7. Steps 8 to 10 (interrupted pull, corrupt snapshot, determinism) are covered by the fake-bucket tests and
-   the shared fixture. They are also worth doing once by hand.
+7. Automated cases exercise steps 8 to 10 (interrupted pull, corrupt snapshot, determinism), using the
+   fake bucket and both ZIP fixtures. Repeat them on a device before using valuable saves.
 
 ## Choices where SYNC.md was open (literal reading, matched to the Rust client where it exists)
 
@@ -153,17 +161,23 @@ depends on the `CrowSyncCore` product. New `Crow/*.swift` files need no project 
 
 ## Verified vs. not
 
-- **Verified in CI** (`ios-sync-tests.yml`, macOS runner):
+- **Configured CI checks** (`ios-sync-tests.yml`, macOS runner): `swift test` exercises:
   - the AWS vectors;
-  - zip determinism against the independent Python writer (`sync-fixtures/zip-store-v1/expected.sha256`).
-    The Rust client can use the same fixture;
+  - zip determinism against the independent Python writer (`sync-fixtures/zip-store-v1/expected.sha256`)
+    and exact bytes, sha256, file lists and stream keys from the Rust client's
+    `desktop/crates/crow-core/tests/vectors/zip-store-v1/expected.zip` and `expected.json`;
   - the reader reject rules and ZIP64 (forced with small limits);
   - the sync table with two simulated devices over an in-memory bucket that honours conditional writes:
     first push, pull, up to date, adopt, the conflict choices, the 412 race (orphan deleted, ends in
     CONFLICT), offline then retry, interrupted download, interrupted swap then recovery, corrupt snapshot
     refused, world in use, deleted here, GC (3 kept, young objects spared), multipart, a newer head refused,
     a traversal name refused, and the connection test (pass, no conditional writes, bad key, offline);
-  - an iOS build of the package and of the whole app (`build.yml`).
+  - cancellation after download leaves the existing save intact; safety backups retain the newest three;
+  - unsafe revision and lock paths, existing directory symlinks, malformed ZIP64 extras and integer
+    overflows are refused.
+- The same workflow builds the package for iOS; `build.yml` archives the whole app and publishes
+  `Crow.ipa`. A green run verifies compilation, not device behavior. Check the run for the exact commit
+  being installed; this document does not assert a CI result for future edits.
 - **Not verified**:
   - any real bucket (R2, B2): the owner has none yet;
   - the app UI on a device;

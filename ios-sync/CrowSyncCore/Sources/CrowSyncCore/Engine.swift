@@ -47,6 +47,13 @@ public struct GameConfig {
         else { throw SyncError.badConfig("saves.id \"\(savesId)\" is not [a-z0-9-]{1,32}") }
         guard let split = Split(rawValue: split) else { throw SyncError.badConfig("saves.split \"\(split)\" is unknown") }
         guard !appId.isEmpty, !appId.contains("/") else { throw SyncError.badConfig("app id is not valid") }
+        if let lock {
+            let parts = lock.split(separator: "/", omittingEmptySubsequences: false)
+            guard !lock.contains("\\"), !lock.utf8.contains(0),
+                  !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
+                throw SyncError.badConfig("Lock must be a relative path inside the save")
+            }
+        }
         self.appId = appId
         self.savesId = savesId
         self.split = split
@@ -210,6 +217,7 @@ public final class SyncEngine {
 
     public func sync(_ g: GameConfig, _ s: StreamRef, progress: SyncProgress? = nil) async throws -> SyncOutcome {
         do {
+            try Task.checkCancellation()
             return try await run(g, s, progress, depth: 0)
         } catch let e as SyncError where e.isRetryable {
             if var st = state(g, s.key) {
@@ -227,7 +235,10 @@ public final class SyncEngine {
 
     func getHead(_ g: GameConfig, _ key: String) async throws -> (head: Head, etag: String)? {
         guard let got = try await s3.get(streamBase(g, key) + "head.json") else { return nil }
-        return (try Head.decode(got.data), got.etag)
+        let head = try Head.decode(got.data)
+        guard head.gameId == g.gameId, head.stream == key else { throw SyncError.corruptSnapshot("head belongs to another stream") }
+        _ = try checkedFolder(g, head.name, key: key)
+        return (head, got.etag)
     }
 
     /// Lock state of a stream folder: `.busy` when the game holds it.
@@ -303,7 +314,7 @@ public final class SyncEngine {
         lock?.unlock()
         if sum.sha256 == remote.head.snapshot.sha256 {
             try saveState(g, s.key, StreamState(lastSyncedRevision: remote.head.revision, lastSyncedSha256: sum.sha256,
-                                                fingerprint: fingerprint(try scanFiles(dir, g.globs)), folder: folder))
+                                                fingerprint: fp, folder: folder))
             return .adopted(remote.head.revision)
         }
         let newest = files.map(\.mtimeNs).max().map { Date(timeIntervalSince1970: Double($0) / 1e9) }
@@ -370,11 +381,11 @@ public final class SyncEngine {
         let zip = try await fetch(g, s.key, snapshotKey: head.snapshot.key, tag: head.revision, size: head.snapshot.size,
                                   sha256: head.snapshot.sha256, progress)
         defer { try? fm.removeItem(at: zip) }
+        try Task.checkCancellation()
         progress?(.applying, 0, 0)
-        try await apply(g, s, zip: zip, tag: head.revision, expect: expect)
-        let dir = folderURL(g, s.folder)
+        let appliedFingerprint = try await apply(g, s, zip: zip, tag: head.revision, expect: expect)
         try saveState(g, s.key, StreamState(lastSyncedRevision: head.revision, lastSyncedSha256: head.snapshot.sha256,
-                                            fingerprint: fingerprint(try scanFiles(dir, g.globs)), folder: s.folder))
+                                            fingerprint: appliedFingerprint, folder: s.folder))
         return .pulled(head.revision)
     }
 
@@ -399,7 +410,7 @@ public final class SyncEngine {
     }
 
     /// Steps 2-4 of PULL: lock, safety backup, extract to staging on the same volume, swap.
-    private func apply(_ g: GameConfig, _ s: StreamRef, zip: URL, tag: String, expect: String?) async throws {
+    private func apply(_ g: GameConfig, _ s: StreamRef, zip: URL, tag: String, expect: String?) async throws -> String {
         let dir = folderURL(g, s.folder)
         var lock: FileLock?
         switch try takeLock(g, dir) {
@@ -423,6 +434,7 @@ public final class SyncEngine {
             throw error
         }
         try await hook?("afterExtract")
+        let appliedFingerprint = fingerprint(try scanFiles(new, g.globs))
 
         switch g.split {
         case .folders:
@@ -445,6 +457,17 @@ public final class SyncEngine {
             // file by file: rename each over the old one; synced files the snapshot lacks are removed (they are in the backup)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             let incoming = try scanFiles(new, g.globs)
+            // Existing guest symlinks must not redirect a downloaded path outside the save.
+            for f in incoming {
+                var parent = dir
+                for component in f.path.split(separator: "/").dropLast() {
+                    parent.appendPathComponent(String(component))
+                    var st = stat()
+                    if lstat(parent.path, &st) == 0, st.st_mode & S_IFMT != S_IFDIR {
+                        throw SyncError.unsafeZip("save path is not a directory")
+                    }
+                }
+            }
             for f in incoming {
                 let target = dir.appendingPathComponent(f.path)
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -454,6 +477,7 @@ public final class SyncEngine {
             for f in current where !keep.contains(Array(f.path.utf8)) { try? fm.removeItem(at: f.url) }
             try? fm.removeItem(at: new)
         }
+        return appliedFingerprint
     }
 
     /// `zip-store-v1` of the current local files in `sync-backups/<gameId>/<streamKey>/<UTC time>.zip`; keeps the newest few.
@@ -531,7 +555,12 @@ public final class SyncEngine {
             let zip = try await fetch(g, s.key, snapshotKey: remote.head.snapshot.key, tag: remote.head.revision,
                                       size: remote.head.snapshot.size, sha256: remote.head.snapshot.sha256, progress)
             defer { try? fm.removeItem(at: zip) }
-            let base = "\(s.folder) (\(sanitizeFolderName(remote.head.device.name)) \(remote.head.createdAt.prefix(10)))"
+            guard let created = remote.head.createdDate else { throw SyncError.corruptSnapshot("invalid creation time") }
+            let date = DateFormatter()
+            date.locale = Locale(identifier: "en_US_POSIX")
+            date.timeZone = TimeZone(identifier: "UTC")
+            date.dateFormat = "yyyy-MM-dd"
+            let base = "\(s.folder) (\(sanitizeFolderName(remote.head.device.name)) \(date.string(from: created)))"
             var name = base
             var n = 2
             while fm.fileExists(atPath: g.root.appendingPathComponent(name).path) {
@@ -588,7 +617,7 @@ public final class SyncEngine {
         let zip = try await fetch(g, s.key, snapshotKey: "snapshots/\(pin.revision).zip", tag: pin.revision, size: pin.size, sha256: nil, progress)
         defer { try? fm.removeItem(at: zip) }
         do {
-            try await apply(g, stream, zip: zip, tag: pin.revision, expect: nil)
+            _ = try await apply(g, stream, zip: zip, tag: pin.revision, expect: nil)
         } catch Retry.inUse {
             return .inUse
         }

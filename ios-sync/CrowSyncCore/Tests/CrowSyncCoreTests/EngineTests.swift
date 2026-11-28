@@ -278,6 +278,54 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(readFile(b.root, "World/level.dat"), "lvl-2 longer")
     }
 
+    func testCancellationAfterDownloadLeavesLocalIntact() async throws {
+        let (_, a, b) = try await inSync()
+        let before = readFile(b.root, "progress.json")
+        writeFile(a.root, "progress.json", "new remote content")
+        try await assertKind(await a.sync(), "pushed")
+        b.engine.hook = { if $0 == "afterDownload" { withUnsafeCurrentTask { $0?.cancel() } } }
+        let task = Task { try await b.sync() }
+        do {
+            _ = try await task.value
+            XCTFail("Cancelled pull applied its snapshot")
+        } catch is CancellationError {}
+        XCTAssertEqual(readFile(b.root, "progress.json"), before)
+    }
+
+    func testSafetyBackupsKeepNewestThree() async throws {
+        let (bucket, a, b) = try await inSync()
+        for i in 1...4 {
+            bucket.now += 1
+            writeFile(a.root, "progress.json", String(repeating: "x", count: i + 10))
+            try await assertKind(await a.sync(), "pushed")
+            try await assertKind(await b.sync(), "pulled")
+        }
+        let backups = b.engine.backups(b.game, main.key)
+        XCTAssertEqual(backups.count, 3)
+        let restored = tempDir()
+        try ZipStore.extract(backups[0], to: restored, globs: b.game.globs)
+        XCTAssertEqual(readFile(restored, "progress.json"), String(repeating: "x", count: 13))
+    }
+
+    func testPullDoesNotFollowExistingDirectorySymlink() async throws {
+        let bucket = FakeBucket()
+        let a = try Device(bucket, "A", folders: false), b = try Device(bucket, "B", folders: false)
+        func config(_ root: URL) throws -> GameConfig {
+            try GameConfig(appId: "test", savesId: "save", split: "none", lock: nil, include: ["**"], exclude: [], root: root)
+        }
+        writeFile(a.root, "nested/data", "remote")
+        _ = try await a.engine.sync(config(a.root), main)
+        let outside = tempDir()
+        writeFile(outside, "data", "keep")
+        try FileManager.default.createDirectory(at: b.root, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: b.root.appendingPathComponent("nested"), withDestinationURL: outside)
+        do {
+            _ = try await b.engine.sync(config(b.root), main)
+            XCTFail("Pull followed a directory symlink")
+        } catch SyncError.unsafeZip {}
+        XCTAssertEqual(readFile(outside, "data"), "keep")
+    }
+
     func testCorruptSnapshotIsRefused() async throws {
         let bucket = FakeBucket()
         let a = try Device(bucket, "A", folders: false)

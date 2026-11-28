@@ -43,6 +43,7 @@ public enum ZipStore {
         defer { try? out.close() }
         var hasher = SHA256()
         var offset: Int64 = 0
+        var total: Int64 = 0
         func emit(_ d: Data) throws {
             try out.write(contentsOf: d)
             hasher.update(data: d)
@@ -50,10 +51,13 @@ public enum ZipStore {
         }
         var central = Data()
         for f in files {
+            guard f.path.utf8.count <= Int(UInt16.max) else { throw SyncError.unsafeZip("name is too long") }
             // pass 1: CRC and real size
             var crc = CRC32()
             var size: Int64 = 0
             try readChunks(f.url) { crc.update($0); size += Int64($0.count) }
+            guard size <= maxTotal - total else { throw SyncError.unsafeZip("larger than 16 GiB") }
+            total += size
             let name = Data(f.path.utf8)
             let big = size >= limit
             let localOffset = offset
@@ -139,6 +143,7 @@ public enum ZipStore {
         let crc: UInt32
         let size: Int64
         let offset: Int64
+        let centralOffset: Int64
     }
 
     /// Validates the whole archive (section 3 reader rules), then extracts it into `dest` (created).
@@ -155,6 +160,11 @@ public enum ZipStore {
             let h = try fh.readExactly(30)
             guard h.u32(0) == 0x0403_4B50, h.u16(8) == 0 else { throw SyncError.unsafeZip("bad local header for \(e.name)") }
             let skip = Int(h.u16(26)) + Int(h.u16(28))
+            guard Int64(skip) <= e.centralOffset - e.offset - 30 - e.size,
+                  h.u16(6) & 1 == 0, h.u32(14) == e.crc,
+                  try fh.readExactly(Int(h.u16(26))) == Data(e.name.utf8) else {
+                throw SyncError.unsafeZip("inconsistent local header")
+            }
             try fh.seek(toOffset: UInt64(e.offset) + 30 + UInt64(skip))
             let target = dest.appendingPathComponent(e.name)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -187,6 +197,10 @@ public enum ZipStore {
     }
 
     static func readCentral(_ fh: FileHandle, globs: GlobSet) throws -> [Entry] {
+        func integer(_ value: UInt64) throws -> Int64 {
+            guard let result = Int64(exactly: value) else { throw SyncError.unsafeZip("ZIP64 integer overflow") }
+            return result
+        }
         let fileSize = Int64(try fh.seekToEnd())
         guard fileSize >= 22 else { throw SyncError.unsafeZip("too small") }
         try fh.seek(toOffset: UInt64(fileSize - 22))
@@ -203,11 +217,11 @@ public enum ZipStore {
             try fh.seek(toOffset: loc.u64(8))
             let rec = try fh.readExactly(56)
             guard rec.u32(0) == 0x0606_4B50 else { throw SyncError.unsafeZip("bad ZIP64 end record") }
-            count = Int64(rec.u64(32))
-            cdSize = Int64(rec.u64(40))
-            cdOffset = Int64(rec.u64(48))
+            count = try integer(rec.u64(32))
+            cdSize = try integer(rec.u64(40))
+            cdOffset = try integer(rec.u64(48))
         }
-        guard cdOffset >= 0, cdSize >= 0, cdOffset + cdSize <= fileSize, count <= cdSize / 46 + 1 else {
+        guard cdOffset <= fileSize, cdSize <= fileSize - cdOffset, count <= cdSize / 46 else {
             throw SyncError.unsafeZip("bad central directory")
         }
         try fh.seek(toOffset: UInt64(cdOffset))
@@ -220,6 +234,7 @@ public enum ZipStore {
         for _ in 0..<count {
             guard p + 46 <= cd.count, cd.u32(p) == 0x0201_4B50 else { throw SyncError.unsafeZip("bad central entry") }
             let method = cd.u16(p + 10)
+            let flags = cd.u16(p + 8)
             let crc = cd.u32(p + 16)
             var csize = Int64(cd.u32(p + 20))
             var usize = Int64(cd.u32(p + 24))
@@ -232,18 +247,27 @@ public enum ZipStore {
             let xEnd = x + extraLen
             while x + 4 <= xEnd {
                 let id = cd.u16(x), len = Int(cd.u16(x + 2))
+                guard len <= xEnd - x - 4 else { throw SyncError.unsafeZip("truncated extra field") }
                 if id == 1 {
                     var q = x + 4
-                    if usize == 0xFFFF_FFFF { usize = Int64(cd.u64(q)); q += 8 }
-                    if csize == 0xFFFF_FFFF { csize = Int64(cd.u64(q)); q += 8 }
-                    if offset == 0xFFFF_FFFF { offset = Int64(cd.u64(q)); q += 8 }
+                    func next() throws -> Int64 {
+                        guard q + 8 <= x + 4 + len else { throw SyncError.unsafeZip("truncated ZIP64 extra field") }
+                        defer { q += 8 }
+                        return try integer(cd.u64(q))
+                    }
+                    if usize == 0xFFFF_FFFF { usize = try next() }
+                    if csize == 0xFFFF_FFFF { csize = try next() }
+                    if offset == 0xFFFF_FFFF { offset = try next() }
                 }
                 x += 4 + len
             }
             p += 46 + nameLen + extraLen + commentLen
 
             guard method == 0 else { throw SyncError.unsafeZip("compression method \(method)") }
-            guard csize == usize, usize >= 0, offset >= 0, offset + 30 + usize <= cdOffset else { throw SyncError.unsafeZip("bad sizes") }
+            guard csize == usize, offset <= cdOffset, cdOffset - offset >= 30,
+                  usize <= cdOffset - offset - 30, flags & 1 == 0 else {
+                throw SyncError.unsafeZip("bad sizes or encrypted entry")
+            }
             guard let name = String(bytes: nameBytes, encoding: .utf8), !name.isEmpty else { throw SyncError.unsafeZip("name is not UTF-8") }
             guard !name.hasPrefix("/"), !nameBytes.contains(0), !name.contains("\\"),
                   !name.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == ".." || $0 == "." || $0.isEmpty })
@@ -253,9 +277,9 @@ public enum ZipStore {
                 throw SyncError.unsafeZip("names collide ignoring case: \(name)")
             }
             guard globs.matches(name) else { throw SyncError.unsafeZip("\(name) is not in the synced file set") }
+            guard usize <= maxTotal - total else { throw SyncError.unsafeZip("larger than 16 GiB") }
             total += usize
-            guard total <= maxTotal else { throw SyncError.unsafeZip("larger than 16 GiB") }
-            entries.append(Entry(name: name, crc: crc, size: usize, offset: offset))
+            entries.append(Entry(name: name, crc: crc, size: usize, offset: offset, centralOffset: cdOffset))
         }
         return entries
     }

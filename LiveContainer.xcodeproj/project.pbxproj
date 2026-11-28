@@ -2070,6 +2070,7 @@
 /* Begin XCSwiftPackageProductDependency section */
 		C0517C01000000000000AA02 /* CrowSyncCore */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = C0517C01000000000000AA03 /* XCLocalSwiftPackageReference "ios-sync/CrowSyncCore" */;
 			productName = CrowSyncCore;
 		};
 /* End XCSwiftPackageProductDependency section */

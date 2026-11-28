@@ -28,10 +28,25 @@ struct CrowAppEntry: Codable, Identifiable, Hashable {
 
 enum CrowAppStatus { case notInstalled, installed, update }
 
+/// A finished Crow install, shown under Downloads > Recently completed.
+struct CrowDownloadRecord: Codable, Identifiable {
+    let name: String
+    let version: String
+    let size: Int64?
+    let icon: URL?
+    let date: Date
+    var id: Date { date }
+}
+
+func crowBytes(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+}
+
 enum CrowDefaults {
     static let manifestKey = "crow.manifestURL"
     static let manifestURL = "https://raw.githubusercontent.com/Worrcc/crow-lc/main/apps.json"
     static let installedKey = "crow.installedBuilds"
+    static let historyKey = "crow.downloadHistory"
 }
 
 /// Manifest loading plus the hooks into LiveContainer. See docs/CROW_DESIGN.md.
@@ -44,13 +59,25 @@ final class CrowStore: ObservableObject {
     @Published private(set) var lastError: String?
     /// Error or info shown as an alert in the Library.
     @Published var message: String?
-    /// App currently being downloaded by Crow.
-    @Published private(set) var busyID: String?
+    /// App in the download bar: downloading, then installing until LC adds it.
+    @Published private(set) var active: CrowAppEntry?
+    @Published private(set) var installing = false
+    @Published private(set) var received: Int64 = 0
+    @Published private(set) var total: Int64 = 0
+    /// Bytes per second, smoothed.
+    @Published private(set) var speed: Double = 0
+    @Published private(set) var history: [CrowDownloadRecord] = UserDefaults.standard.data(forKey: CrowDefaults.historyKey)
+        .flatMap { try? JSONDecoder().decode([CrowDownloadRecord].self, from: $0) } ?? []
+
+    /// Crow's own helper, so LC's download alert (bound to LC's helper) stays out of Crow installs.
+    let downloader = DownloadHelper()
+    private var lastSample: (date: Date, bytes: Int64)?
+    private var byteWatcher: AnyCancellable?
 
     /// Builds Crow installed, keyed by bundle id (used when CFBundleVersion is not an integer).
     private var recorded: [String: Int] = UserDefaults.standard.dictionary(forKey: CrowDefaults.installedKey) as? [String: Int] ?? [:]
     /// Install handed to LC that has not shown up in LC's app list yet.
-    private var pending: (bundleID: String, build: Int, start: Date, file: URL)?
+    private var pending: (app: CrowAppEntry, start: Date, file: URL)?
     private var refreshing = false
     private var watcher: AnyCancellable?
 
@@ -64,6 +91,9 @@ final class CrowStore: ObservableObject {
         watcher = model.$apps.combineLatest(model.$hiddenApps)
             .receive(on: RunLoop.main)
             .sink { [weak self] apps, hidden in self?.checkPending(apps + hidden) }
+        byteWatcher = downloader.$downloadedSize.combineLatest(downloader.$totalSize)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] bytes, expected in self?.sample(bytes, expected) }
     }
 
     // MARK: manifest
@@ -142,14 +172,18 @@ final class CrowStore: ObservableObject {
     /// Downloads the IPA with LC's DownloadHelper, then hands the file to LC's own install routine
     /// (Apps tab deep link, the same path `livecontainer://install` takes). `replace` skips LC's
     /// "replace / install as new" question for this bundle id.
-    func install(_ app: CrowAppEntry, replace: Bool, downloader: DownloadHelper) async {
-        guard busyID == nil, !downloader.isDownloading else { return }
+    func install(_ app: CrowAppEntry, replace: Bool, lcDownloader: DownloadHelper) async {
+        guard active == nil, !downloader.isDownloading, !lcDownloader.isDownloading else { return }
         if model.multiLCStatus == 2 {
             message = "This is a secondary LiveContainer. Install apps from the primary one."
             return
         }
-        busyID = app.id
-        defer { busyID = nil }
+        active = app
+        installing = false
+        received = 0
+        total = app.size ?? 0
+        speed = 0
+        lastSample = nil
 
         let fm = FileManager.default
         // the manifest id ends up in a file name: keep it to safe characters
@@ -163,26 +197,78 @@ final class CrowStore: ObservableObject {
                 message = "Download of \(app.name) failed: \(error.localizedDescription)"
             }
             try? fm.removeItem(at: file)
+            active = nil
             return
         }
         if downloader.cancelled {
             try? fm.removeItem(at: file)
+            active = nil
             return
         }
         guard fm.fileExists(atPath: file.path) else {
             message = "Download of \(app.name) failed: no file was saved."
+            active = nil
             return
         }
 
-        pending = (app.bundleID, app.build, Date(), file)
+        let start = Date()
+        pending = (app, start, file)
+        installing = true
         model.crowAutoReplaceBundleID = replace ? app.bundleID : nil
         // tab first: LCAppListView only takes deep links while the Apps tab is selected
         model.crowLaunching = "Installing \(app.name)…"
         model.selectedTab = .apps
         model.deepLink = file
         // failsafe if LC refuses the install; the overlay also has a Hide button
-        let m = model
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { m.crowLaunching = nil }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            // pending stays: a slow LC install still gets its build recorded when it lands
+            guard let self = self, self.pending?.start == start else { return }
+            self.model.crowLaunching = nil
+            self.active = nil
+            self.installing = false
+        }
+    }
+
+    func cancelDownload() {
+        guard !installing else { return }
+        downloader.cancel()
+    }
+
+    var fraction: Double {
+        total > 0 ? min(1, Double(received) / Double(total)) : 0
+    }
+
+    /// Seconds left at the current speed.
+    var eta: TimeInterval? {
+        speed > 0 && total > received ? Double(total - received) / speed : nil
+    }
+
+    var statusLine: String {
+        if installing { return "Installing…" }
+        var line = "Downloading - \(crowBytes(received))"
+        if total > 0 { line += " of \(crowBytes(total))" }
+        if speed > 0 { line += " - \(crowBytes(Int64(speed)))/s" }
+        return line
+    }
+
+    /// Byte counts from the helper; speed is an EMA over >=0.5s windows (about 1s of smoothing).
+    private func sample(_ bytes: Int64, _ expected: Int64) {
+        guard active != nil, !installing else { return }
+        if expected > 0 { total = expected } // -1 without Content-Length: keep the manifest size
+        received = bytes
+        let now = Date()
+        guard let last = lastSample else {
+            lastSample = (now, bytes)
+            return
+        }
+        let dt = now.timeIntervalSince(last.date)
+        guard dt >= 0.5 else { return }
+        if bytes >= last.bytes { // callbacks hop through Task, so ignore out-of-order samples
+            let current = Double(bytes - last.bytes) / dt
+            speed = speed == 0 ? current : speed * 0.5 + current * 0.5
+        }
+        lastSample = (now, bytes)
     }
 
     /// LC's own launch path (Face ID for locked apps, JIT, multitask), via the Apps tab.
@@ -208,10 +294,19 @@ final class CrowStore: ObservableObject {
     private func checkPending(_ installed: [LCAppModel]) {
         guard let p = pending else { return }
         let landed = installed.contains {
-            $0.appInfo.bundleIdentifier() == p.bundleID && ($0.appInfo.installationDate ?? .distantPast) >= p.start
+            $0.appInfo.bundleIdentifier() == p.app.bundleID && ($0.appInfo.installationDate ?? .distantPast) >= p.start
         }
         guard landed else { return }
-        recorded[p.bundleID] = p.build
+        recorded[p.app.bundleID] = p.app.build
+        history.insert(CrowDownloadRecord(name: p.app.name, version: p.app.version, size: p.app.size, icon: p.app.icon, date: Date()), at: 0)
+        history = Array(history.prefix(10))
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: CrowDefaults.historyKey)
+        }
+        if active?.id == p.app.id {
+            active = nil
+            installing = false
+        }
         model.crowLaunching = nil
         model.selectedTab = .crow // install done: back to the Library instead of LC's Apps list
         UserDefaults.standard.set(recorded, forKey: CrowDefaults.installedKey)

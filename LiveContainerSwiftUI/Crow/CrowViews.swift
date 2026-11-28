@@ -35,14 +35,21 @@ extension View {
     }
 }
 
-/// Crow mark. TODO: placeholder SF Symbol until the real crow asset lands (a later step supplies it).
+/// Crow mark: template `CrowMark` from the app's asset catalog (Bundle.main), tinted by foregroundColor.
 struct CrowMarkView: View {
     var size: CGFloat = 40
+    private static let hasAsset = UIImage(named: "CrowMark") != nil
 
     var body: some View {
-        Image(systemName: crowMarkSymbol)
-            .font(.crowBody(size, relativeTo: .largeTitle))
-            .accessibilityHidden(true)
+        Group {
+            if Self.hasAsset {
+                Image("CrowMark").renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: size, height: size)
+            } else {
+                Image(systemName: crowMarkSymbol).font(.crowBody(size, relativeTo: .largeTitle))
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     private var crowMarkSymbol: String {
@@ -806,7 +813,7 @@ struct CrowSettingsView: View {
 
                     CrowEyebrow("About").padding(.top, 16)
                     HStack(alignment: .top, spacing: 14) {
-                        CrowMarkView(size: 28)
+                        CrowMarkView(size: 36) // mock: glyph ~64% of the tile
                             .foregroundColor(.crowTextPrimary)
                             .frame(width: 56, height: 56)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.crowCard))

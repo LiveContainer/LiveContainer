@@ -148,16 +148,19 @@ final class CrowStore: ObservableObject {
         return (model.apps + (showHidden ? model.hiddenApps : [])).first { $0.appInfo.bundleIdentifier() == app.bundleID }
     }
 
-    /// CFBundleVersion of the installed app if it is an integer, else the build Crow recorded installing.
+    /// Highest of: CFBundleVersion / CFBundleShortVersionString ("0.2.0.95" -> 95) and the build Crow recorded installing.
+    /// Horizon ships CFBundleVersion "0", so the plist alone would report an update forever.
     func installedBuild(_ app: CrowAppEntry) -> Int? {
         guard let lc = lcApp(app) else { return nil }
+        var found = [Int]()
         if let path = lc.appInfo.bundlePath(),
-           let info = NSDictionary(contentsOfFile: (path as NSString).appendingPathComponent("Info.plist")),
-           let version = info["CFBundleVersion"] as? String,
-           let build = Int(version) ?? Int(version.split(separator: ".").last ?? "") { // "0.2.0.91" -> 91
-            return build
+           let info = NSDictionary(contentsOfFile: (path as NSString).appendingPathComponent("Info.plist")) {
+            for key in ["CFBundleVersion", "CFBundleShortVersionString"] {
+                if let v = info[key] as? String, let n = Int(v) ?? Int(v.split(separator: ".").last ?? "") { found.append(n) }
+            }
         }
-        return recorded[app.bundleID]
+        if let r = recorded[app.bundleID] { found.append(r) }
+        return found.max()
     }
 
     func status(_ app: CrowAppEntry) -> CrowAppStatus {

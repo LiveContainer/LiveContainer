@@ -69,6 +69,7 @@ struct LCContainerView : View {
                     Toggle(isOn: $container.isolateAppGroup) {
                         Text("lc.container.isolateAppGroup".loc)
                     }
+                    .tint(.crowViolet)
                     .onChange(of: container.isolateAppGroup) { newValue in
                         saveContainer()
                     }
@@ -93,11 +94,13 @@ struct LCContainerView : View {
                 } footer: {
                     Text("lc.container.defaultContainerDesc".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section {
                     Toggle(isOn: $container.spoofIdentifierForVendor) {
                         Text("lc.container.spoofIdentifierForVendor".loc)
                     }
+                    .tint(.crowViolet)
                     .onChange(of: container.spoofIdentifierForVendor) { newValue in
                         saveContainer()
                     }
@@ -113,6 +116,7 @@ struct LCContainerView : View {
                         }
                     }
                 }
+                .listRowBackground(Color.crowCard)
 
                 Section {
                     if inUse {
@@ -154,6 +158,7 @@ struct LCContainerView : View {
                         
                     }
                 }
+                .listRowBackground(Color.crowCard)
             } else {
                 Section {
                     if container.bookmarkResolved {
@@ -163,6 +168,7 @@ struct LCContainerView : View {
                     }
 
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section {
                     Button(role:.destructive) {
@@ -171,8 +177,10 @@ struct LCContainerView : View {
                         Text("lc.container.removeContainer".loc)
                     }
                 }
+                .listRowBackground(Color.crowCard)
             }
         }
+        .crowChrome()
         .navigationTitle(container.name)
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow){

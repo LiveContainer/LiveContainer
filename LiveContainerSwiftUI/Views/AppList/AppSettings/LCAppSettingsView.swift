@@ -105,8 +105,9 @@ struct LCAppSettingsView: View {
                     }
                 }
             } header: {
-                Text("lc.common.data".loc)
+                CrowEyebrow("lc.common.data".loc)
             }
+            .listRowBackground(Color.crowCard)
             
             Section {
                 List{
@@ -139,18 +140,21 @@ struct LCAppSettingsView: View {
                 }
                 
             } header: {
-                Text("lc.common.container".loc)
+                CrowEyebrow("lc.common.container".loc)
             }
+            .listRowBackground(Color.crowCard)
             
             
             Section {
                 Toggle(isOn: $model.uiHelperProcessesSupport) {
                     Text("lc.appSettings.helperProcessesSupport".loc)
                 }
+                .tint(.crowViolet)
                 .disabled(model.uiIs32bit)
                 Toggle(isOn: $model.uiIsJITNeeded) {
                     Text("lc.appSettings.launchWithJit".loc)
                 }
+                .tint(.crowViolet)
                 .disabled(model.uiIs32bit)
                 if #available(iOS 26.0, *), model.uiIsJITNeeded, !model.uiIs32bit {
                     HStack {
@@ -217,11 +221,13 @@ struct LCAppSettingsView: View {
                         Text("lc.appSettings.launchWithJitDesc".loc)
                     }
             }
+            .listRowBackground(Color.crowCard)
 
             Section {
                 Toggle(isOn: $model.uiIsLocked) {
                     Text("lc.appSettings.lockApp".loc)
                 }
+                .tint(.crowViolet)
                 .onChange(of: model.uiIsLocked, perform: { newValue in
                     Task { await model.setLocked(newLockState: newValue) }
                 })
@@ -230,6 +236,7 @@ struct LCAppSettingsView: View {
                     Toggle(isOn: $model.uiIsHidden) {
                         Text("lc.appSettings.hideApp".loc)
                     }
+                    .tint(.crowViolet)
                     .onChange(of: model.uiIsHidden, perform: { _ in
                         Task { await toggleHidden() }
                     })
@@ -241,6 +248,7 @@ struct LCAppSettingsView: View {
                         .transition(.opacity.combined(with: .slide))
                 }
             }
+            .listRowBackground(Color.crowCard)
             
             if #available(iOS 16.0, *) {
                 Section {
@@ -252,6 +260,7 @@ struct LCAppSettingsView: View {
                         Text("lc.appBanner.multitask".loc)
                     }
                 }
+                .listRowBackground(Color.crowCard)
             }
             
             Section {
@@ -300,27 +309,33 @@ struct LCAppSettingsView: View {
                     
                 }
             }
+            .listRowBackground(Color.crowCard)
             
             Section {
                 Toggle(isOn: $model.uiFixFilePickerNew) {
                     Text("lc.appSettings.fixFilePickerNew".loc)
                 }
+                .tint(.crowViolet)
                 Toggle(isOn: $model.uiFixLocalNotification) {
                     Text("lc.appSettings.fixLocalNotification".loc)
                 }
+                .tint(.crowViolet)
                 if #available(iOS 26.0, *) {
                     Toggle(isOn: $model.uiFixBackgroundTaskIdentifiers) {
                         Text("lc.appSettings.fixBackgroundTaskIdentifiers".loc)
                     }
+                    .tint(.crowViolet)
                 }
                 Toggle(isOn: $model.uiUseLCBundleId) {
                     Text("lc.appSettings.useLCBundleId".loc)
                 }
+                .tint(.crowViolet)
             } header: {
-                Text("lc.appSettings.fixes".loc)
+                CrowEyebrow("lc.appSettings.fixes".loc)
             } footer: {
                 Text("lc.appSettings.useLCBundleIdDesc".loc)
             }
+            .listRowBackground(Color.crowCard)
             
             if SharedModel.isPhone {
                 Section {
@@ -332,53 +347,64 @@ struct LCAppSettingsView: View {
                         Text("lc.apppSettings.orientationLock".loc)
                     }
                 }
+                .listRowBackground(Color.crowCard)
             }
             
             Section {
                 Toggle(isOn: $model.uiHideLiveContainer) {
                     Text("lc.appSettings.hideLiveContainer".loc)
                 }
+                .tint(.crowViolet)
 
                 Toggle(isOn: $model.uiDontInjectTweakLoader) {
                     Text("lc.appSettings.dontInjectTweakLoader".loc)
-                }.disabled(model.uiTweakLoaderInjectFailed)
+                }
+                .tint(.crowViolet).disabled(model.uiTweakLoaderInjectFailed)
                 
                 if model.uiDontInjectTweakLoader {
                     Toggle(isOn: $model.uiDontLoadTweakLoader) {
                         Text("lc.appSettings.dontLoadTweakLoader".loc)
                     }
+                    .tint(.crowViolet)
                 }
                 
             } footer: {
                 Text("lc.appSettings.hideLiveContainerDesc".loc)
             }
+            .listRowBackground(Color.crowCard)
             
             if #available(iOS 16.0, *) {
                 Section {
                     Toggle(isOn: $model.uiClassicMode) {
                         Text("lc.appSettings.classicMode".loc)
                     }
+                    .tint(.crowViolet)
                 } footer: {
                     Text("lc.appSettings.classicModeDesc".loc)
                 }
+                .listRowBackground(Color.crowCard)
             }
             
             Section {
                 Toggle(isOn: $model.uiSpoofSDKVersion) {
                     Text("lc.appSettings.spoofSDKVersion".loc)
                 }
+                .tint(.crowViolet)
             } footer: {
                 Text("lc.appSettings.fspoofSDKVersionDesc".loc)
             }
+            .listRowBackground(Color.crowCard)
 
             
             Section {
                 Toggle(isOn: $model.uiDoSymlinkInbox) {
                     Text("lc.appSettings.fixFilePicker".loc)
                 }
+                .tint(.crowViolet)
             } footer: {
                 Text("lc.appSettings.fixFilePickerDesc".loc)
             }
+            .listRowBackground(Color.crowCard)
             
             Section {
                 Button("lc.appSettings.forceSign".loc) {
@@ -388,6 +414,7 @@ struct LCAppSettingsView: View {
             } footer: {
                 Text("lc.appSettings.forceSignDesc".loc)
             }
+            .listRowBackground(Color.crowCard)
             
             Section {
                 HStack {
@@ -405,8 +432,10 @@ struct LCAppSettingsView: View {
             } header: {
                 Text("lc.common.statistics")
             }
+            .listRowBackground(Color.crowCard)
 
         }
+        .crowChrome()
         .navigationTitle(appInfo.displayName())
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow) {

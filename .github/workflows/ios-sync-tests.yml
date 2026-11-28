@@ -1,0 +1,27 @@
+name: iOS sync tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios-sync/**'
+      - 'sync-fixtures/**'
+      - '.github/workflows/ios-sync-tests.yml'
+
+jobs:
+  test:
+    name: swift test (CrowSyncCore)
+    runs-on: macos-26
+    steps:
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.6'
+      - uses: actions/checkout@v6
+      - name: swift test
+        working-directory: ios-sync/CrowSyncCore
+        run: swift test
+      - name: Build for iOS (catches iOS-only API and availability errors)
+        working-directory: ios-sync/CrowSyncCore
+        run: |
+          set -o pipefail
+          xcodebuild -scheme CrowSyncCore -destination 'generic/platform=iOS' build | xcpretty

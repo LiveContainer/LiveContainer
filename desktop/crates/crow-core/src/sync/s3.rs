@@ -489,3 +489,98 @@ impl Store for FakeStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod http_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    /// Serves one canned (status, body) per connection and returns the request heads it saw.
+    fn serve(replies: Vec<(u16, &'static str)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (status, body) in replies {
+                let (mut s, _) = l.accept().unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut head, mut len) = (String::new(), 0usize);
+                loop {
+                    let mut line = String::new();
+                    r.read_line(&mut line).unwrap();
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                    head.push_str(&line);
+                }
+                let mut b = vec![0u8; len];
+                std::io::Read::read_exact(&mut r, &mut b).unwrap();
+                head.push_str(&String::from_utf8_lossy(&b));
+                seen.push(head);
+                write!(s, "HTTP/1.1 {status} X\r\nETag: \"e{status}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+            seen
+        });
+        (addr, h)
+    }
+
+    fn store(ep: &str) -> HttpStore {
+        HttpStore::new(S3Config { endpoint: ep.into(), region: "auto".into(), bucket: "crow-saves".into(), access_key: "AK".into(), secret: "SK".into() }).unwrap()
+    }
+
+    #[test]
+    fn requests_and_status_mapping() {
+        let page1 = "<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t/1</NextContinuationToken>\
+            <Contents><Key>p/a&amp;b.zip</Key><Size>5</Size><LastModified>2026-11-27T18:04:11.000Z</LastModified></Contents>\
+            <CommonPrefixes><Prefix>p/w-1/</Prefix></CommonPrefixes></ListBucketResult>";
+        let page2 = "<ListBucketResult><IsTruncated>false</IsTruncated><CommonPrefixes><Prefix>p/w-2/</Prefix></CommonPrefixes></ListBucketResult>";
+        let (ep, h) = serve(vec![
+            (200, page1),
+            (200, page2),
+            (200, ""),
+            (412, "<Error><Code>PreconditionFailed</Code></Error>"),
+            (409, "<Error><Code>ConditionalRequestConflict</Code></Error>"),
+            (404, ""),
+            (403, "<Error><Code>AccessDenied</Code></Error>"),
+            (503, ""),
+            (200, "<Error><Code>PreconditionFailed</Code></Error>"),
+        ]);
+        let s = store(&ep);
+        let (objs, prefixes) = s.list("p/", Some("/")).unwrap();
+        assert_eq!(objs[0].key, "p/a&b.zip");
+        assert_eq!(objs[0].size, 5);
+        assert!(objs[0].last_modified.is_some());
+        assert_eq!(prefixes, ["p/w-1/", "p/w-2/"]);
+        assert_eq!(s.put("p/x y.json", b"{}".to_vec(), &Cond::IfNoneMatch).unwrap(), "\"e200\"");
+        assert_eq!(s.put("k", vec![], &Cond::IfMatch("\"abc\"".into())), Err(StoreError::Precondition));
+        assert_eq!(s.put("k", vec![], &Cond::IfNoneMatch), Err(StoreError::Precondition));
+        assert_eq!(s.get("k").unwrap_err(), StoreError::NotFound);
+        assert_eq!(s.get("k").unwrap_err(), StoreError::Forbidden("AccessDenied".into()));
+        assert!(matches!(s.get("k").unwrap_err(), StoreError::Network(_)));
+        assert_eq!(s.complete_multipart("k", "u", &[(1, "\"p1\"".into())], &Cond::IfNoneMatch), Err(StoreError::Precondition));
+
+        let seen = h.join().unwrap();
+        assert!(seen[0].starts_with("GET /crow-saves?delimiter=%2F&list-type=2&prefix=p%2F HTTP/1.1"), "{}", seen[0]);
+        assert!(seen[1].contains("continuation-token=t%2F1"), "{}", seen[1]);
+        let put = seen[2].to_ascii_lowercase();
+        assert!(put.starts_with("put /crow-saves/p/x%20y.json http/1.1"), "{put}");
+        assert!(put.contains("if-none-match: *"));
+        assert!(put.contains("x-amz-content-sha256: unsigned-payload"));
+        assert!(put.contains("signedheaders=host;if-none-match;x-amz-content-sha256;x-amz-date,"), "{put}");
+        assert!(put.contains("credential=ak/") && put.contains("/auto/s3/aws4_request"));
+        assert!(seen[3].to_ascii_lowercase().contains("if-match: \"abc\""));
+        assert!(seen[8].starts_with("POST /crow-saves/k?uploadId=u HTTP/1.1"));
+        assert!(seen[8].contains("<Part><PartNumber>1</PartNumber><ETag>&quot;p1&quot;</ETag></Part>"));
+    }
+
+    #[test]
+    fn only_https_except_loopback() {
+        let cfg = |ep: &str| S3Config { endpoint: ep.into(), region: String::new(), bucket: "b".into(), access_key: "a".into(), secret: "s".into() };
+        assert!(HttpStore::new(cfg("http://example.com")).is_err());
+        assert!(HttpStore::new(cfg("abc.r2.cloudflarestorage.com")).is_ok());
+    }
+}

@@ -114,6 +114,8 @@ struct Inner {
     running: HashSet<String>,
     badges: HashMap<String, Badge>,
     pending: Vec<Pending>,
+    /// Cached so `state()` never waits on the OS keyring.
+    has_keys: bool,
 }
 
 struct Shared {
@@ -187,7 +189,7 @@ fn state(st: S) -> Value {
         "source": g.source,
         "manifestError": g.manifest_error,
         "settings": g.settings,
-        "hasKeys": secrets().is_some(),
+        "hasKeys": g.has_keys,
         "download": g.download.as_ref().map(|d| d.0.clone()),
         "history": db.history,
         "pending": g.pending,
@@ -337,6 +339,7 @@ fn set_keys(app: AppHandle, st: S, access_key_id: String, secret: String) -> Res
         return Err("The OS keyring did not keep the key. Is a keyring service running?".into());
     }
     let mut g = st.inner.lock().unwrap();
+    g.has_keys = true;
     g.settings.sync.enabled = false;
     g.settings.save()?;
     drop(g);
@@ -590,6 +593,7 @@ fn main() {
         .setup(|app| {
             let h = app.handle().clone();
             std::thread::spawn(move || {
+                h.state::<Arc<Shared>>().inner.lock().unwrap().has_keys = secrets().is_some();
                 load_manifest(&h);
                 run_sync(&h, None); // sync_game also runs crash recovery of interrupted pulls
             });

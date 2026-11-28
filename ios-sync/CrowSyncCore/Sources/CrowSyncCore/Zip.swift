@@ -57,9 +57,10 @@ public enum ZipStore {
             let name = Data(f.path.utf8)
             let big = size >= limit
             let localOffset = offset
+            let bigOffset = localOffset >= limit
             var local = Data()
             local.le32(0x0403_4B50)
-            local.le16(big ? 45 : 20)
+            local.le16(big || bigOffset ? 45 : 20) // same as the Rust writer: 45 in both headers for a ZIP64 entry
             local.le16(0x0800)
             local.le16(0)        // method STORED
             local.le16(0x0000)   // time
@@ -79,7 +80,6 @@ public enum ZipStore {
             try readChunks(f.url) { try emit($0); written += Int64($0.count) }
             guard written == size else { throw SyncError.io("\(f.path) changed while zipping") }
 
-            let bigOffset = localOffset >= limit
             var extra = Data()
             if big { extra.le64(UInt64(size)); extra.le64(UInt64(size)) }
             if bigOffset { extra.le64(UInt64(localOffset)) }

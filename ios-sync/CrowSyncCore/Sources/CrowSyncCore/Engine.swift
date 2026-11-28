@@ -91,6 +91,11 @@ public enum ConflictChoice {
     case keepThis, keepOther, keepBoth
 }
 
+/// Horizon's `target_folder` rule (letters, digits, space, `-`, `_`; anything else `_`), trimmed. Same as the Rust client.
+public func sanitizeFolderName(_ s: String) -> String {
+    String(s.map { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" || $0 == "_" ? $0 : "_" }).trimmingCharacters(in: .whitespaces)
+}
+
 /// The sync algorithm of docs/SYNC.md section 5, one stream at a time.
 public final class SyncEngine {
     public let s3: S3Client
@@ -521,12 +526,11 @@ public final class SyncEngine {
             let zip = try await fetch(g, s.key, snapshotKey: remote.head.snapshot.key, tag: remote.head.revision,
                                       size: remote.head.snapshot.size, sha256: remote.head.snapshot.sha256, progress)
             defer { try? fm.removeItem(at: zip) }
-            let device = String(remote.head.device.name.map { "/\\:\0".contains($0) ? "_" : $0 })
-            let base = "\(s.folder) (\(device) \(remote.head.createdAt.prefix(10)))"
+            let base = "\(s.folder) (\(sanitizeFolderName(remote.head.device.name)) \(remote.head.createdAt.prefix(10)))"
             var name = base
             var n = 2
             while fm.fileExists(atPath: g.root.appendingPathComponent(name).path) {
-                name = "\(base) \(n)"
+                name = "\(base) (\(n))"
                 n += 1
             }
             let staging = stagingDir(g)
@@ -535,21 +539,27 @@ public final class SyncEngine {
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
             try ZipStore.extract(zip, to: new, globs: g.globs)
             try fm.moveItem(at: new, to: g.root.appendingPathComponent(name))
-            fallthrough
-        case .keepThis, .keepBoth:
-            // split "none" has one folder: keep both = keep this device, the other side stays pinned on the server
-            let dir = folderURL(g, s.folder)
-            var lock: FileLock?
-            switch try takeLock(g, dir) {
-            case .busy: return .inUse
-            case .held(let l): lock = l
-            case .none: break
-            }
-            defer { lock?.unlock() }
-            let h = remote.head
-            let pin = Head.Pin(revision: h.revision, reason: "conflict", device: h.device.name, createdAt: h.createdAt, size: h.snapshot.size)
-            return try await push(g, s, lock: lock, head: h, etag: remote.etag, pin: pin, progress, depth: 0)
+            return try await keepThis(g, s, remote, progress)
+        case .keepBoth:
+            // like the desktop client: one folder cannot hold both
+            throw SyncError.badConfig("Keep both needs one folder per save; choose Keep this or Keep other")
+        case .keepThis:
+            return try await keepThis(g, s, remote, progress)
         }
+    }
+
+    private func keepThis(_ g: GameConfig, _ s: StreamRef, _ remote: (head: Head, etag: String), _ progress: SyncProgress?) async throws -> SyncOutcome {
+        let dir = folderURL(g, s.folder)
+        var lock: FileLock?
+        switch try takeLock(g, dir) {
+        case .busy: return .inUse
+        case .held(let l): lock = l
+        case .none: break
+        }
+        defer { lock?.unlock() }
+        let h = remote.head
+        let pin = Head.Pin(revision: h.revision, reason: "conflict", device: h.device.name, createdAt: h.createdAt, size: h.snapshot.size)
+        return try await push(g, s, lock: lock, head: h, etag: remote.etag, pin: pin, progress, depth: 0)
     }
 
     /// "Download again" for a stream deleted here.

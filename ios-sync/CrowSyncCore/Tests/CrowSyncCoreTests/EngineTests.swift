@@ -35,6 +35,17 @@ struct Device {
 
 let main = StreamRef(key: "main", folder: "main")
 
+/// XCTAssert's autoclosures cannot await.
+func assertKind(_ o: @autoclosure () async throws -> SyncOutcome, _ want: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+    let got = try await o()
+    XCTAssertEqual(kind(got), want, "\(got)", file: file, line: line)
+}
+
+func assertEq<T: Equatable>(_ a: @autoclosure () async throws -> T, _ b: T, file: StaticString = #filePath, line: UInt = #line) async throws {
+    let got = try await a()
+    XCTAssertEqual(got, b, file: file, line: line)
+}
+
 func kind(_ o: SyncOutcome) -> String {
     switch o {
     case .nothing: return "nothing"
@@ -67,12 +78,12 @@ final class EngineTests: XCTestCase {
         let b = try Device(bucket, "B", folders: folders)
         if folders {
             writeFile(a.root, "World/level.dat", "lvl-1")
-            XCTAssertEqual(try await a.syncAll(), ["pushed"])
-            XCTAssertEqual(try await b.syncAll(), ["pulled"])
+            try await assertEq(await a.syncAll(), ["pushed"])
+            try await assertEq(await b.syncAll(), ["pulled"])
         } else {
             writeFile(a.root, "progress.json", "{\"taps\":1}")
-            XCTAssertEqual(kind(try await a.sync()), "pushed")
-            XCTAssertEqual(kind(try await b.sync()), "pulled")
+            try await assertKind(await a.sync(), "pushed")
+            try await assertKind(await b.sync(), "pulled")
         }
         return (bucket, a, b)
     }
@@ -83,8 +94,8 @@ final class EngineTests: XCTestCase {
         let pc = try Device(bucket, "Linux PC", folders: false)
         writeFile(phone.root, "progress.json", "{\"taps\":1}")
         writeFile(phone.root, "other.txt", "not synced")
-        XCTAssertEqual(kind(try await pc.sync()), "nothing")
-        XCTAssertEqual(kind(try await phone.sync()), "pushed")
+        try await assertKind(await pc.sync(), "nothing")
+        try await assertKind(await phone.sync(), "pushed")
 
         let h1 = try head(bucket)
         XCTAssertNil(h1.parent)
@@ -96,19 +107,19 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(sha256Hex(zip), h1.snapshot.sha256)
         XCTAssertEqual(Int64(zip.count), h1.snapshot.size)
         XCTAssertEqual(h1.revision, h1.revision.lowercased())
-        XCTAssertEqual(kind(try await phone.sync()), "upToDate")
+        try await assertKind(await phone.sync(), "upToDate")
 
-        XCTAssertEqual(kind(try await pc.sync()), "pulled")
+        try await assertKind(await pc.sync(), "pulled")
         XCTAssertEqual(readFile(pc.root, "progress.json"), "{\"taps\":1}")
         XCTAssertNil(readFile(pc.root, "other.txt"))
-        XCTAssertEqual(kind(try await pc.sync()), "upToDate")
+        try await assertKind(await pc.sync(), "upToDate")
 
         writeFile(pc.root, "progress.json", "{\"taps\":22}")
-        XCTAssertEqual(kind(try await pc.sync()), "pushed")
+        try await assertKind(await pc.sync(), "pushed")
         let h2 = try head(bucket)
         XCTAssertEqual(h2.parent, h1.revision)
         XCTAssertEqual(h2.history, [h2.revision, h1.revision])
-        XCTAssertEqual(kind(try await phone.sync()), "pulled")
+        try await assertKind(await phone.sync(), "pulled")
         XCTAssertEqual(readFile(phone.root, "progress.json"), "{\"taps\":22}")
         XCTAssertEqual(readFile(phone.root, "other.txt"), "not synced")
         // the pull backed up the replaced file
@@ -121,16 +132,16 @@ final class EngineTests: XCTestCase {
         let b = try Device(bucket, "B", folders: false)
         writeFile(a.root, "progress.json", "same")
         writeFile(b.root, "progress.json", "same")
-        XCTAssertEqual(kind(try await a.sync()), "pushed")
-        XCTAssertEqual(kind(try await b.sync()), "adopted")
-        XCTAssertEqual(kind(try await b.sync()), "upToDate")
+        try await assertKind(await a.sync(), "pushed")
+        try await assertKind(await b.sync(), "adopted")
+        try await assertKind(await b.sync(), "upToDate")
     }
 
     func makeConflict(folders: Bool) async throws -> (FakeBucket, Device, Device, Conflict) {
         let (bucket, a, b) = try await inSync(folders: folders)
         let path = folders ? "World/level.dat" : "progress.json"
         writeFile(a.root, path, "from A, longer")
-        XCTAssertEqual(kind(try await a.sync(folders ? a.world("World") : main)), "pushed")
+        try await assertKind(await a.sync(folders ? a.world("World") : main), "pushed")
         writeFile(b.root, path, "from B")
         let o = try await b.sync(folders ? b.world("World") : main)
         guard case .conflict(let c) = o else { throw XCTSkip("expected conflict, got \(o)") }
@@ -145,29 +156,29 @@ final class EngineTests: XCTestCase {
 
     func testConflictKeepThisDevice() async throws {
         let (bucket, a, b, c) = try await makeConflict(folders: false)
-        XCTAssertEqual(kind(try await b.engine.resolve(b.game, c, .keepThis)), "pushed")
+        try await assertKind(await b.engine.resolve(b.game, c, .keepThis), "pushed")
         let h = try head(bucket)
         XCTAssertEqual(h.parent, c.remote.revision)
         XCTAssertEqual(h.pinned.map(\.revision), [c.remote.revision])
         XCTAssertEqual(h.pinned.first?.reason, "conflict")
         XCTAssertEqual(h.pinned.first?.device, "A")
         XCTAssertEqual(h.pinned.first?.size, c.remote.snapshot.size)
-        XCTAssertEqual(kind(try await a.sync()), "pulled")
+        try await assertKind(await a.sync(), "pulled")
         XCTAssertEqual(readFile(a.root, "progress.json"), "from B")
 
         // Older versions: restore the pinned revision (pull, then push it as the new head), then unpin
-        XCTAssertEqual(kind(try await b.engine.restore(b.game, main, pin: h.pinned[0])), "pushed")
+        try await assertKind(await b.engine.restore(b.game, main, pin: h.pinned[0]), "pushed")
         XCTAssertEqual(readFile(b.root, "progress.json"), "from A, longer")
         XCTAssertEqual(try head(bucket).pinned.count, 1)
         try await b.engine.unpin(b.game, main, revision: c.remote.revision)
         XCTAssertEqual(try head(bucket).pinned, [])
-        XCTAssertEqual(kind(try await a.sync()), "pulled")
+        try await assertKind(await a.sync(), "pulled")
         XCTAssertEqual(readFile(a.root, "progress.json"), "from A, longer")
     }
 
     func testConflictKeepOtherDevice() async throws {
         let (bucket, _, b, c) = try await makeConflict(folders: false)
-        XCTAssertEqual(kind(try await b.engine.resolve(b.game, c, .keepOther)), "pulled")
+        try await assertKind(await b.engine.resolve(b.game, c, .keepOther), "pulled")
         XCTAssertEqual(readFile(b.root, "progress.json"), "from A, longer")
         XCTAssertEqual(try head(bucket).revision, c.remote.revision)
         // safety backup holds B's version
@@ -175,27 +186,28 @@ final class EngineTests: XCTestCase {
         let out = tempDir()
         try ZipStore.extract(backup, to: out, globs: b.game.globs)
         XCTAssertEqual(readFile(out, "progress.json"), "from B")
-        XCTAssertEqual(kind(try await b.sync()), "upToDate")
+        try await assertKind(await b.sync(), "upToDate")
     }
 
     func testConflictKeepBothForWorlds() async throws {
         let (bucket, a, b, c) = try await makeConflict(folders: true)
-        XCTAssertEqual(kind(try await b.engine.resolve(b.game, c, .keepBoth)), "pushed")
+        try await assertKind(await b.engine.resolve(b.game, c, .keepBoth), "pushed")
         let copy = "World (A \(c.remote.createdAt.prefix(10)))"
         XCTAssertEqual(readFile(b.root, "World/level.dat"), "from B")
         XCTAssertEqual(readFile(b.root, copy + "/level.dat"), "from A, longer")
         // the copy is a new stream, pushed on the next sync
-        XCTAssertEqual(try await b.syncAll().sorted(), ["pushed", "upToDate"])
+        try await assertEq(await b.syncAll().sorted(), ["pushed", "upToDate"])
         XCTAssertNotNil(bucket.objects["worc/crow/v1/minecraft-horizon.worlds/\(streamKey(folder: copy))/head.json"])
-        XCTAssertEqual(try await a.syncAll().sorted(), ["pulled", "pulled"])
+        try await assertEq(await a.syncAll().sorted(), ["pulled", "pulled"])
         XCTAssertEqual(readFile(a.root, copy + "/level.dat"), "from A, longer")
         XCTAssertEqual(readFile(a.root, "World/level.dat"), "from B")
     }
 
-    func testKeepBothForSingleStreamKeepsThisAndPinsOther() async throws {
+    func testKeepBothIsRefusedForSingleStream() async throws {
         let (bucket, _, b, c) = try await makeConflict(folders: false)
-        XCTAssertEqual(kind(try await b.engine.resolve(b.game, c, .keepBoth)), "pushed")
-        XCTAssertEqual(try head(bucket).pinned.map(\.revision), [c.remote.revision])
+        do { _ = try await b.engine.resolve(b.game, c, .keepBoth); XCTFail() } catch SyncError.badConfig {}
+        XCTAssertEqual(try head(bucket).revision, c.remote.revision) // nothing changed
+        XCTAssertEqual(readFile(b.root, "progress.json"), "from B")
     }
 
     func testRace412EndsInConflictAndDropsOrphan() async throws {
@@ -205,7 +217,7 @@ final class EngineTests: XCTestCase {
         a.engine.hook = { point in
             guard point == "beforeHeadPut" else { return }
             a.engine.hook = nil
-            XCTAssertEqual(kind(try await b.sync()), "pushed") // B wins the race
+            try await assertKind(await b.sync(), "pushed") // B wins the race
         }
         let o = try await a.sync()
         XCTAssertEqual(kind(o), "conflict")
@@ -229,7 +241,7 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(a.engine.state(a.game, "main")?.pending, "retry")
         XCTAssertTrue(a.engine.hasLocalChanges(a.game, main))
         bucket.offline = false
-        XCTAssertEqual(kind(try await a.sync()), "pushed")
+        try await assertKind(await a.sync(), "pushed")
         XCTAssertNil(a.engine.state(a.game, "main")?.pending)
         XCTAssertFalse(a.engine.hasLocalChanges(a.game, main))
     }
@@ -237,21 +249,21 @@ final class EngineTests: XCTestCase {
     func testInterruptedDownloadLeavesLocalIntact() async throws {
         let (_, a, b) = try await inSync()
         writeFile(a.root, "progress.json", "newer")
-        XCTAssertEqual(kind(try await a.sync()), "pushed")
+        try await assertKind(await a.sync(), "pushed")
         struct Killed: Error {}
         b.engine.hook = { if $0 == "afterDownload" { throw Killed() } }
         do { _ = try await b.sync(); XCTFail() } catch is Killed {}
         XCTAssertEqual(readFile(b.root, "progress.json"), "{\"taps\":1}")
         b.engine.hook = nil
         b.engine.recover(b.game)
-        XCTAssertEqual(kind(try await b.sync()), "pulled")
+        try await assertKind(await b.sync(), "pulled")
         XCTAssertEqual(readFile(b.root, "progress.json"), "newer")
     }
 
     func testInterruptedSwapRecoversAtStartup() async throws {
         let (_, a, b) = try await inSync(folders: true)
         writeFile(a.root, "World/level.dat", "lvl-2 longer")
-        XCTAssertEqual(try await a.syncAll(), ["pushed"])
+        try await assertEq(await a.syncAll(), ["pushed"])
         struct Killed: Error {}
         b.engine.hook = { if $0 == "afterMoveOld" { throw Killed() } }
         do { _ = try await b.syncAll(); XCTFail() } catch is Killed {}
@@ -262,7 +274,7 @@ final class EngineTests: XCTestCase {
         b.engine.recover(b.game)
         XCTAssertEqual(readFile(b.root, "World/level.dat"), "lvl-1")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [])
-        XCTAssertEqual(try await b.syncAll(), ["pulled"])
+        try await assertEq(await b.syncAll(), ["pulled"])
         XCTAssertEqual(readFile(b.root, "World/level.dat"), "lvl-2 longer")
     }
 
@@ -271,7 +283,7 @@ final class EngineTests: XCTestCase {
         let a = try Device(bucket, "A", folders: false)
         let b = try Device(bucket, "B", folders: false)
         writeFile(a.root, "progress.json", "good data")
-        XCTAssertEqual(kind(try await a.sync()), "pushed")
+        try await assertKind(await a.sync(), "pushed")
         let key = snapshots(bucket)[0]
         bucket.objects[key]!.data = Data(repeating: 0x41, count: bucket.objects[key]!.data.count)
         do { _ = try await b.sync(); XCTFail() } catch let e as SyncError {
@@ -287,10 +299,10 @@ final class EngineTests: XCTestCase {
         writeFile(a.root, "World/level.dat", "lvl")
         let lock = try FileLock.tryLock(a.root.appendingPathComponent("World/session.lock"))
         XCTAssertNotNil(lock)
-        XCTAssertEqual(try await a.syncAll(), ["inUse"])
+        try await assertEq(await a.syncAll(), ["inUse"])
         XCTAssertTrue(bucket.objects.isEmpty)
         lock?.unlock()
-        XCTAssertEqual(try await a.syncAll(), ["pushed"])
+        try await assertEq(await a.syncAll(), ["pushed"])
         let h = try head(bucket, "worc/crow/v1/minecraft-horizon.worlds/\(streamKey(folder: "World"))/head.json")
         XCTAssertEqual(h.name, "World")
         XCTAssertEqual(h.snapshot.files, 1) // session.lock is excluded
@@ -301,11 +313,11 @@ final class EngineTests: XCTestCase {
         try FileManager.default.removeItem(at: a.root.appendingPathComponent("World"))
         let o = try await a.sync(a.world("World"))
         XCTAssertEqual(kind(o), "deletedHere")
-        XCTAssertEqual(kind(try await a.engine.downloadAgain(a.game, a.world("World"))), "pulled")
+        try await assertKind(await a.engine.downloadAgain(a.game, a.world("World")), "pulled")
         XCTAssertEqual(readFile(a.root, "World/level.dat"), "lvl-1")
         try FileManager.default.removeItem(at: a.root.appendingPathComponent("World"))
         try a.engine.stopSyncing(a.game, a.world("World"))
-        XCTAssertEqual(try await a.syncAll(), ["ignored"])
+        try await assertEq(await a.syncAll(), ["ignored"])
     }
 
     func testGarbageCollectionKeepsThreeAndSparesYoungObjects() async throws {
@@ -313,12 +325,12 @@ final class EngineTests: XCTestCase {
         let a = try Device(bucket, "A", folders: false)
         for i in 0..<4 {
             writeFile(a.root, "progress.json", String(repeating: "x", count: i + 1))
-            XCTAssertEqual(kind(try await a.sync()), "pushed")
+            try await assertKind(await a.sync(), "pushed")
         }
         XCTAssertEqual(snapshots(bucket).count, 4) // all younger than 1 hour
         bucket.now += 7200
         writeFile(a.root, "progress.json", "fifth")
-        XCTAssertEqual(kind(try await a.sync()), "pushed")
+        try await assertKind(await a.sync(), "pushed")
         let h = try head(bucket)
         XCTAssertEqual(h.history.count, 5)
         let kept = snapshots(bucket).map { String($0.split(separator: "/").last!.dropLast(4)) }
@@ -333,11 +345,11 @@ final class EngineTests: XCTestCase {
         a.engine.s3.partSize = 64
         let big = String(repeating: "0123456789", count: 30)
         writeFile(a.root, "progress.json", big)
-        XCTAssertEqual(kind(try await a.sync()), "pushed")
+        try await assertKind(await a.sync(), "pushed")
         XCTAssertTrue(bucket.log.contains { $0.hasPrefix("POST ") && $0.hasSuffix("?uploads=") })
         XCTAssertEqual(bucket.log.filter { $0.contains("partNumber=") }.count, Int((try head(bucket).snapshot.size + 63) / 64))
         XCTAssertTrue(bucket.uploads.isEmpty)
-        XCTAssertEqual(kind(try await b.sync()), "pulled")
+        try await assertKind(await b.sync(), "pulled")
         XCTAssertEqual(readFile(b.root, "progress.json"), big)
     }
 
@@ -359,11 +371,11 @@ final class EngineTests: XCTestCase {
         let b = try Device(bucket, "B", folders: true)
         writeFile(a.root, "One/level.dat", "1")
         writeFile(a.root, "Two words/level.dat", "2")
-        XCTAssertEqual(try await a.syncAll(), ["pushed", "pushed"])
+        try await assertEq(await a.syncAll(), ["pushed", "pushed"])
         let streams = try await b.engine.streams(b.game)
         XCTAssertEqual(streams.count, 2)
         XCTAssertTrue(streams.allSatisfy { $0.folder.isEmpty })
-        XCTAssertEqual(try await b.syncAll(), ["pulled", "pulled"])
+        try await assertEq(await b.syncAll(), ["pulled", "pulled"])
         XCTAssertEqual(readFile(b.root, "Two words/level.dat"), "2")
     }
 

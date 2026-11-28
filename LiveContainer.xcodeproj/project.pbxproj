@@ -838,8 +838,6 @@
 			packageReferences = (
 				C0517C01000000000000AA03 /* XCLocalSwiftPackageReference "ios-sync/CrowSyncCore" */,
 			);
-			packageReferences = (
-			);
 			preferredProjectObjectVersion = 56;
 			productRefGroup = 17DCE99E2C7067EC00731D42 /* Products */;
 			projectDirPath = "";

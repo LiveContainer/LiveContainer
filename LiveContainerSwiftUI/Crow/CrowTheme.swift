@@ -25,6 +25,8 @@ extension UIColor {
     static let crowTealText = UIColor(crowHex: 0x67E8F9)
     static let crowGreen = UIColor(crowHex: 0x2FD158)
     static let crowWarning = UIColor(crowHex: 0xFFB454)
+    /// Selected tab in the system tab bar.
+    static let crowTabTint = UIColor(crowHex: 0xF4F5F7)
 }
 
 extension Color {

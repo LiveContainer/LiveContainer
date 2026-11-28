@@ -22,6 +22,25 @@ struct LCTabView: View {
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
+    init() {
+        // Crow: iOS 15-18 system tab bar in card navy; iOS 26 Liquid Glass is left alone (tint only)
+        UITabBar.appearance().tintColor = .crowTabTint // selected tab; the app accent stays lavender elsewhere
+        if #unavailable(iOS 26.0) {
+            let bar = UITabBarAppearance()
+            bar.configureWithOpaqueBackground()
+            bar.backgroundColor = .crowCard
+            bar.shadowColor = UIColor.white.withAlphaComponent(0.08)
+            for item in [bar.stackedLayoutAppearance, bar.inlineLayoutAppearance, bar.compactInlineLayoutAppearance] {
+                item.normal.iconColor = .crowTextSecondary
+                item.normal.titleTextAttributes = [.foregroundColor: UIColor.crowTextSecondary]
+                item.selected.iconColor = .crowTabTint
+                item.selected.titleTextAttributes = [.foregroundColor: UIColor.crowTabTint]
+            }
+            UITabBar.appearance().standardAppearance = bar
+            UITabBar.appearance().scrollEdgeAppearance = bar
+        }
+    }
+
     var body: some View {
         TabView(selection: $sharedModel.selectedTab) {
             CrowLibraryView()
@@ -32,29 +51,30 @@ struct LCTabView: View {
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCSourcesView()
                     .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+                        Label("lc.tabView.sources".loc, systemImage: "tray")
                     }
                     .tag(LCTabIdentifier.sources)
             }
             LCAppListView()
                 .tabItem {
-                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up")
                 }
                 .tag(LCTabIdentifier.apps)
             if DataManager.shared.model.multiLCStatus != 2 {
                 LCTweaksView()
                     .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
+                        Label("lc.tabView.tweaks".loc, systemImage: "slider.horizontal.3")
                     }
                     .tag(LCTabIdentifier.tweaks)
             }
             
             LCSettingsView()
                 .tabItem {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
+                    Label("lc.tabView.settings".loc, systemImage: "gearshape")
                 }
                 .tag(LCTabIdentifier.settings)
         }
+        .preferredColorScheme(.dark)
         .overlay {
             // Crow: branded cover while saves sync before Play and while LC launches the app
             if sharedModel.crowLaunching != nil || crowSync.play != nil {

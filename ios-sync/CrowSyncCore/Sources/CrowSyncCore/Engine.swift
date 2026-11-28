@@ -220,6 +220,11 @@ public final class SyncEngine {
         }
     }
 
+    /// The stream's current head on the server, nil if there is none ("Older versions" lists its `pinned`).
+    public func remoteHead(_ g: GameConfig, _ key: String) async throws -> Head? {
+        try await getHead(g, key)?.head
+    }
+
     func getHead(_ g: GameConfig, _ key: String) async throws -> (head: Head, etag: String)? {
         guard let got = try await s3.get(streamBase(g, key) + "head.json") else { return nil }
         return (try Head.decode(got.data), got.etag)

@@ -24,6 +24,8 @@ struct CrowAppEntry: Codable, Identifiable, Hashable {
     let ipa: URL
     let size: Int64?
     let changelog: String?
+    /// Optional save sync description (docs/SYNC.md section 1); apps without it are never synced.
+    let saves: CrowSaves?
 }
 
 enum CrowAppStatus { case notInstalled, installed, update }
@@ -61,6 +63,8 @@ final class CrowStore: ObservableObject {
     @Published var message: String?
     /// App in the download bar: downloading, then installing until LC adds it.
     @Published private(set) var active: CrowAppEntry?
+    /// App the launch cover shows while LC starts it.
+    @Published private(set) var launching: CrowAppEntry?
     @Published private(set) var installing = false
     @Published private(set) var received: Int64 = 0
     @Published private(set) var total: Int64 = 0
@@ -324,11 +328,16 @@ final class CrowStore: ObservableObject {
         c.queryItems = [URLQueryItem(name: "bundle-name", value: folder)]
         guard let url = c.url else { return }
         model.crowLaunching = "Launching \(app.name)…"
+        launching = app
         model.selectedTab = .apps
         model.deepLink = url
         // LC replaces this process when the guest starts; this only matters if the launch is cancelled or fails
         let m = model
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { m.crowLaunching = nil }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            m.crowLaunching = nil
+            self?.launching = nil
+        }
     }
 
     /// Records the build once LC has added the app; if LC refused or the user cancelled, this never fires.

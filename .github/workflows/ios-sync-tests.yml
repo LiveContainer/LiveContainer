@@ -26,14 +26,3 @@ jobs:
           set -o pipefail
           xcodebuild -scheme CrowSyncCore -destination 'generic/platform=iOS' build | xcpretty
 
-  app-packages:
-    name: Resolve the app's packages
-    runs-on: macos-26
-    steps:
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '26.6'
-      - uses: actions/checkout@v6
-      - run: |
-          xcodebuild -project LiveContainer.xcodeproj -resolvePackageDependencies 2>&1 | tail -40
-          xcodebuild -project LiveContainer.xcodeproj -list 2>&1 | tail -30

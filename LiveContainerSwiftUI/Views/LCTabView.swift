@@ -18,6 +18,7 @@ struct LCTabView: View {
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
+    @ObservedObject private var crowSync = CrowSync.shared
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
@@ -55,16 +56,9 @@ struct LCTabView: View {
                 .tag(LCTabIdentifier.settings)
         }
         .overlay {
-            if let text = sharedModel.crowLaunching {
-                ZStack {
-                    Color.crowBG.ignoresSafeArea()
-                    VStack(spacing: 12) {
-                        ProgressView().tint(.crowBlue)
-                        Text(text).foregroundColor(.crowText)
-                        Button("Hide") { sharedModel.crowLaunching = nil }
-                            .font(.footnote).foregroundColor(.crowDim).padding(.top, 24)
-                    }
-                }
+            // Crow: branded cover while saves sync before Play and while LC launches the app
+            if sharedModel.crowLaunching != nil || crowSync.play != nil {
+                CrowLaunchCover(launching: sharedModel.crowLaunching) { sharedModel.crowLaunching = nil }
             }
         }
         .downloadAlert(helper: downloadHelper)

@@ -28,6 +28,8 @@ struct CrowLibraryView: View {
     @ObservedObject private var store = CrowStore.shared
     // observed so status refreshes when LC's app list changes
     @EnvironmentObject private var sharedModel: SharedModel
+    @ObservedObject private var sync = CrowSync.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showSettings = false
     @State private var showDownloads = false
 
@@ -51,6 +53,17 @@ struct CrowLibraryView: View {
             .navigationTitle("Library")
             .navigationBarHidden(true)
             .crowChrome()
+            .sheet(item: $sync.shownConflict) { item in
+                CrowConflictSheet(item: item).environment(\.colorScheme, .dark)
+            }
+            .alert(deletedTitle, isPresented: Binding(get: { sync.deleted.first != nil }, set: { _ in })) {
+                if let item = sync.deleted.first {
+                    Button("Download again") { Task { await sync.downloadAgain(item) } }
+                    Button("Stop syncing it", role: .destructive) { sync.stopSyncing(item) }
+                }
+            } message: {
+                Text("It is still in your storage. Nothing is deleted there.")
+            }
         }
         .navigationViewStyle(.stack)
         // on the NavigationView so it stays above the tab bar on pushed pages too
@@ -63,7 +76,14 @@ struct CrowLibraryView: View {
         }
         .environment(\.colorScheme, .dark)
         .tint(.crowBlue)
-        .task { await store.refresh() }
+        .task {
+            await store.refresh()
+            // the push after a game session happens here (LC's normal mode ends Crow while the game runs)
+            await sync.syncAll(.launch)
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { Task { await sync.syncAll(.foreground) } }
+        }
         .alert("Crow", isPresented: Binding(
             get: { store.message != nil },
             set: { if !$0 { store.message = nil } }
@@ -72,6 +92,11 @@ struct CrowLibraryView: View {
         } message: {
             Text(store.message ?? "")
         }
+    }
+
+    private var deletedTitle: String {
+        guard let item = sync.deleted.first else { return "" }
+        return item.game.split == .folders ? "\"\(item.head.name)\" was deleted here" : "\(item.app.name) save was deleted here"
     }
 
     /// "3 apps · 1 update · offline"
@@ -205,7 +230,7 @@ private struct CrowAppCard: View {
                     .buttonStyle(CrowButton(kind: .install, compact: true))
                     .disabled(busy)
             case .installed:
-                Button("Play") { store.play(app) }
+                Button("Play") { CrowSync.shared.play(app) }
                     .buttonStyle(CrowButton(kind: .play, compact: true))
                     // launching replaces this process and would kill a running install
                     .disabled(store.installing)
@@ -223,6 +248,7 @@ struct CrowAppPage: View {
     @ObservedObject var store: CrowStore
     @EnvironmentObject private var sharedModel: SharedModel
     @EnvironmentObject private var downloadHelper: DownloadHelper
+    @ObservedObject private var sync = CrowSync.shared
     @State private var expanded = false
 
     private let iconSize: CGFloat = 72
@@ -262,6 +288,10 @@ struct CrowAppPage: View {
                     .padding(.bottom, -8)
 
                     HStack(spacing: 8) { actions }
+
+                    if app.saves != nil && sync.isEnabled && store.lcApp(app) != nil {
+                        CrowSyncStatusCard(app: app)
+                    }
 
                     infoCard
 
@@ -424,10 +454,10 @@ struct CrowAppPage: View {
     }
 
     private var playButton: some View {
-        Button { store.play(app) } label: { Label("Play", systemImage: "play.fill") }
+        Button { sync.play(app) } label: { Label("Play", systemImage: "play.fill") }
             .buttonStyle(CrowButton(kind: .play))
             // launching replaces this process and would kill a running install
-            .disabled(store.installing)
+            .disabled(store.installing || sync.play != nil)
     }
 
     private func install() {
@@ -634,6 +664,7 @@ struct CrowDownloadsView: View {
 
 struct CrowSettingsView: View {
     @ObservedObject var store: CrowStore
+    @ObservedObject private var sync = CrowSync.shared
     @AppStorage(CrowDefaults.manifestKey) private var manifestURL = CrowDefaults.manifestURL
     @Environment(\.presentationMode) private var presentationMode
 
@@ -672,6 +703,25 @@ struct CrowSettingsView: View {
                     .font(.footnote)
                     .foregroundColor(.crowDim)
                     .padding(.horizontal, 4)
+
+                    CrowSectionHeader(title: "Save sync").padding(.top, 12)
+                    NavigationLink(destination: CrowSyncSettingsView()) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.triangle.2.circlepath.icloud")
+                                .font(.title3).foregroundColor(.crowBlue).frame(width: 28)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Sync saves between devices").font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                                Text(sync.isEnabled ? "On" : "Off").font(.footnote).foregroundColor(.crowDim)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundColor(.crowDim)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .crowCard()
 
                     CrowSectionHeader(title: "About").padding(.top, 12)
                     Text("Crow is a fork of LiveContainer (AGPL-3.0). The Apps, Sources, Tweaks and Settings tabs are LiveContainer's own.")

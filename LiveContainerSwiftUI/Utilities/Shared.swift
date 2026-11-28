@@ -55,6 +55,8 @@ struct LCPath {
 class SharedModel: ObservableObject {
     @Published var selectedTab: LCTabIdentifier = .crow
     @Published var deepLink: URL?
+    // Crow: name of the app being launched; LCTabView covers the Apps-tab flash with a Crow splash while set
+    @Published var crowLaunching: String?
     // Crow: bundle id whose next install replaces the existing app without asking (read once by installIpaFile)
     var crowAutoReplaceBundleID: String?
     

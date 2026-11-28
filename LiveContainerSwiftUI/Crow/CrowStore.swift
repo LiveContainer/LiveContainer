@@ -192,8 +192,12 @@ final class CrowStore: ObservableObject {
         c.host = "livecontainer-launch"
         c.queryItems = [URLQueryItem(name: "bundle-name", value: folder)]
         guard let url = c.url else { return }
+        model.crowLaunching = app.name
         model.selectedTab = .apps
         model.deepLink = url
+        // LC replaces this process when the guest starts; this only matters if the launch is cancelled or fails
+        let m = model
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { m.crowLaunching = nil }
     }
 
     /// Records the build once LC has added the app; if LC refused or the user cancelled, this never fires.

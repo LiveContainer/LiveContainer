@@ -54,6 +54,17 @@ struct LCTabView: View {
                 }
                 .tag(LCTabIdentifier.settings)
         }
+        .overlay {
+            if let name = sharedModel.crowLaunching {
+                ZStack {
+                    Color.crowBG.ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        ProgressView().tint(.crowBlue)
+                        Text("Launching \(name)…").foregroundColor(.crowText)
+                    }
+                }
+            }
+        }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){

@@ -8,6 +8,9 @@ jobs:
   build:
     name: Build unsigned Crow.ipa
     runs-on: macos-26
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
@@ -16,7 +19,7 @@ jobs:
     steps:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: '26.6'
       - name: Checkout
         uses: actions/checkout@v6
         with:

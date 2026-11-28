@@ -100,6 +100,10 @@ struct LCTabView: View {
             }
         }
         .task {
+            // Crow: Library is the default tab, but a pending LC web page only opens from the Apps tab
+            if UserDefaults.standard.string(forKey: "webPageToOpen") != nil {
+                sharedModel.selectedTab = .apps
+            }
             closeDuplicatedWindow()
             checkLastLaunchError()
             checkTeamId()

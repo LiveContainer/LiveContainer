@@ -113,7 +113,9 @@ final class CrowStore: ObservableObject {
 
     /// LC's installed app with this bundle id (visible or hidden).
     func lcApp(_ app: CrowAppEntry) -> LCAppModel? {
-        (model.apps + model.hiddenApps).first { $0.appInfo.bundleIdentifier() == app.bundleID }
+        // respect LC's strict hiding: locked hidden apps stay invisible (LC can't launch them by name either)
+        let showHidden = !LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") || model.isHiddenAppUnlocked
+        return (model.apps + (showHidden ? model.hiddenApps : [])).first { $0.appInfo.bundleIdentifier() == app.bundleID }
     }
 
     /// CFBundleVersion of the installed app if it is an integer, else the build Crow recorded installing.

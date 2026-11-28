@@ -89,6 +89,8 @@ next time it reloads. GitHub's raw CDN can serve an old copy for a few minutes.
   installs it once.
 - Apps that don't run in LiveContainer don't run in Crow either. See LiveContainer's compatibility list below.
 - A secondary LiveContainer ("multiple LiveContainers") refuses installs, as upstream does.
+- If LiveContainer is already installing something, it ignores Crow's request. Wait for that install to finish,
+  then tap Install or Update again.
 
 ## Building
 

@@ -11,6 +11,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     
     init() {
+        CrowFonts.register()
         let fm = FileManager()
         var tempApps: [LCAppModel] = []
         var tempArm32EmuApps: [LCAppModel] = []

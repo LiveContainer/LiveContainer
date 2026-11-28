@@ -13,7 +13,8 @@
       "bundleID": "io.github.worrcc.horizon",
       "ipa": "https://github.com/Worrcc/Horizon-iOS-worc/releases/download/ios-95/Horizon.ipa",
       "size": 34240871,
-      "changelog": "Build 95 (claude/horizon-combined)."
+      "changelog": "Build 95 (claude/horizon-combined).",
+      "icon": "https://raw.githubusercontent.com/Worrcc/Horizon-iOS-worc/ios-95/ios/App/Icons/AppIcon-1024.png"
     }
   ]
 }

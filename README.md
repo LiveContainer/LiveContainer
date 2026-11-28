@@ -1,74 +1,112 @@
-<div align="center">
-   <img width="217" height="217" src="./screenshots/livecontainer_icon.png" alt="Logo">
-</div>
-   
+# Crow
 
-<div align="center">
-  <h1><b>LiveContainer</b></h1>
-  <p><i>An app launcher that runs iOS apps without actually installing them! </i></p>
-</div>
-<h6 align="center">
+Crow is a Steam-style launcher, installer and updater for your own sideloaded iOS apps. It is also the
+container that runs them. Crow is a fork of [LiveContainer](https://github.com/LiveContainer/LiveContainer)
+(forked at upstream commit `f7965ef`). LiveContainer's runtime is unchanged: guest loading, ZSign signing, path
+and bundle redirection, multitasking, JIT. On top of it, Crow adds a **Library** tab that reads a JSON manifest
+(`apps.json`) and installs, updates and plays the apps listed there.
 
-Crowdin Project: [![Crowdin](https://badges.crowdin.net/livecontainer/localized.svg)](https://crowdin.com/project/livecontainer) &nbsp;| &nbsp; Documentation:[livecontainer.github.io](https://livecontainer.github.io/docs/intro)
+Sideload `Crow.ipa` once with SideStore. You don't need stock LiveContainer as well.
 
-# LiveContainer
+- Download: <https://github.com/Worrcc/crow-lc/releases/download/latest/Crow.ipa>. This is an unsigned
+  rolling build: CI rebuilds it from `main`, and SideStore signs it.
+- Source: <https://github.com/Worrcc/crow-lc>
+- How Crow hooks into LiveContainer: [docs/CROW_DESIGN.md](docs/CROW_DESIGN.md)
 
-- LiveContainer is an app launcher (not emulator or hypervisor) that allows you to run iOS apps inside it.
-- Allows you to install unlimited apps (3 app/10 app id free developer account limit does not apply here) with only one app & app id. You can also have multiple versions of an app installed with multiple data containers.
-- (Below iOS 26) When JIT is available, codesign is entirely bypassed, no need to sign your apps before installing. Otherwise, your app will be signed with the same certificate used by LiveContainer.
+## Install
 
-> [!CAUTION]
-> **Important Notice Regarding Third-Party Builds of LiveContainer**
->
-> We have recently noticed the appearance of certain closed-source third-party builds of LiveContainer. Please be aware that all your apps are installed within LiveContainer, which means these third-party builds **have full access to your data, including sensitive information such as keychain items and login credentials**. 
-> 
-> Furthermore, please note that we do not provide any support for issues of these third-party builds.
+1. Install SideStore on the device.
+2. In SideStore, tap **+** and pick `Crow.ipa`. Choose **Keep App Extensions** if you want multitasking.
+3. Open Crow. The **Library** tab is first. LiveContainer's own **Sources / Apps / Tweaks / Settings** tabs are
+   still there and work as in LiveContainer.
 
+Crow keeps LiveContainer's bundle id (`com.kdt.livecontainer`), because keychain groups, the SideStore app group
+and SideStore's refresh scheme depend on it. As a result, installing Crow from the same SideStore account
+**replaces an existing stock LiveContainer**. LiveContainer's apps and data stay in place and show up in Crow.
 
-# Installation
-**LiveContainer comes with a standalone version and a version with built-in SideStore. [Please read the install guide here](https://livecontainer.github.io/docs/installation)**
+## Using it
 
-If you encounter any issue please [read our FAQ here](https://livecontainer.github.io/docs/faq)
+- **Library** has three sections: **Updates**, **Installed** and **Available**. Pull down to reload the
+  manifest. The gear button opens Crow settings, where you set the manifest URL.
+- **Install**: Crow downloads the IPA, showing progress with a Cancel button. It then passes the file to
+  LiveContainer's own installer, so you see LiveContainer's install progress, signing and any error in the
+  **Apps** tab.
+- **Update**: same as Install, but it replaces the installed app without asking. The app's containers and
+  settings are kept.
+- **Play**: starts the app through LiveContainer's normal launch path, including Face ID for locked apps, JIT
+  and multitask settings.
+- Installed state comes from LiveContainer's own app list, matched by `bundleID`. The installed build is the
+  app's `CFBundleVersion` when that is an integer. Otherwise Crow uses the build it recorded when it installed
+  the app.
 
-### Standalone 
-<table>
-<tr>
-<td>
-Stable
-</td>
-<td>
-<a href="https://stikstore.app/altdirect/?url=https://github.com/LiveContainer/LiveContainer/releases/download/1.0/apps.json&exclude=livecontainer" target="_blank">
-   <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/AltSource_Blue.png" alt="Add AltSource" width="200"/>
-</a>
-</td>
-<td>
-<a href="https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer.ipa" target="_blank">
-   <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200"/>
-</a>
-</td>
-</tr>
-<tr>
-<td>
-Nightly
-</td>
-<td>
-<a href="https://stikstore.app/altdirect/?url=https://github.com/LiveContainer/LiveContainer/releases/download/nightly/apps_nightly.json&exclude=livecontainer" target="_blank">
-   <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/AltSource_Blue.png" alt="Add AltSource" width="200"/>
-</a>
-</td>
-<td>
-<a href="https://github.com/LiveContainer/LiveContainer/releases/download/nightly/LiveContainer.ipa" target="_blank">
-   <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200"/>
-</a>
-</td>
-</tr>
-</table>
+## The manifest (`apps.json`)
 
-### LiveContainer+SideStore
-|Stable|Nightly|
-|:-:|:-:|
-|<a href="https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer+SideStore.ipa" target="_blank"><img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200" /></a>|<a href="https://github.com/LiveContainer/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa" target="_blank"><img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200" /></a>|
+The repo-root [`apps.json`](apps.json) is the only copy. CI bundles it into the app as the offline fallback, and
+it is also the hosted file. The default URL is
+`https://raw.githubusercontent.com/Worrcc/crow-lc/main/apps.json`. Crow loads the remote file first, then its
+cached copy, then the bundled one.
 
+| field | required | meaning |
+|---|---|---|
+| `id` | yes | stable unique id |
+| `name`, `summary`, `description`, `version` | yes | display text |
+| `build` | yes | integer that only goes up and drives updates. **Make it equal to the IPA's `CFBundleVersion`.** |
+| `bundleID` | yes | `CFBundleIdentifier` inside the IPA |
+| `ipa` | yes | direct https download URL of the IPA |
+| `developer`, `icon`, `hero` (460x215), `screenshots`, `size` (bytes), `changelog` | no | display |
+
+To add an app, append an entry to `apps` and push. Here is Slime Rancher 2 as an example (replace the URLs and
+bundle id with your real ones):
+
+```json
+{
+  "id": "slime-rancher-2",
+  "name": "Slime Rancher 2",
+  "developer": "Worrcc",
+  "summary": "Slime Rancher 2 on iPhone.",
+  "description": "Port of Slime Rancher 2 for iOS. Requires your own copy of the game data.",
+  "icon": "https://github.com/Worrcc/ranchport/raw/main/assets/icon.png",
+  "hero": "https://github.com/Worrcc/ranchport/raw/main/assets/hero.png",
+  "screenshots": [],
+  "version": "0.1.0",
+  "build": 1,
+  "bundleID": "io.github.worrcc.ranchport",
+  "ipa": "https://github.com/Worrcc/ranchport/releases/download/latest/RanchPort.ipa",
+  "size": 0,
+  "changelog": "First build."
+}
+```
+
+To ship an update, upload the new IPA, then raise `version` and `build`. Crow lists the app under Updates the
+next time it reloads. GitHub's raw CDN can serve an old copy for a few minutes.
+
+## Known limits
+
+- Not yet tested on a device. CI only proves that it compiles and packages.
+- Install and Play switch to the **Apps** tab, because that is where LiveContainer's installer and launcher run
+  and show their prompts. Tap **Library** to go back.
+- An app whose `CFBundleVersion` is not an integer, and that Crow did not install, shows as "Update" until Crow
+  installs it once.
+- Apps that don't run in LiveContainer don't run in Crow either. See LiveContainer's compatibility list below.
+- A secondary LiveContainer ("multiple LiveContainers") refuses installs, as upstream does.
+
+## Building
+
+Push to `main` or run the **Build Crow** workflow (`.github/workflows/build.yml`). It archives on a macOS
+runner, packages `Payload/LiveContainer.app` with `apps.json` into `Crow.ipa`, and replaces the `latest`
+release.
+
+## License and attribution
+
+Crow is a fork of LiveContainer by the LiveContainer contributors and is licensed under the
+[GNU Affero General Public License v3.0](LICENSE), like upstream. The full source of this fork is at
+<https://github.com/Worrcc/crow-lc>. Crow's own code is in `LiveContainerSwiftUI/Crow/`.
+
+---
+
+# LiveContainer (upstream documentation)
+
+The rest of this file is upstream LiveContainer's README. It still describes the runtime that Crow is built on.
 
 ## Requirements
 

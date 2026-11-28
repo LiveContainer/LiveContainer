@@ -1,0 +1,37 @@
+{
+  "name": "Crow",
+  "identifier": "com.worrcc.crow.source",
+  "subtitle": "Steam-style launcher built on LiveContainer",
+  "description": "Crow: install, update and launch your own iOS apps.",
+  "iconURL": "https://raw.githubusercontent.com/Worrcc/crow-lc/main/assets/crow-icon.png",
+  "website": "https://github.com/Worrcc/crow-lc",
+  "tintColor": "1A9FFF",
+  "apps": [
+    {
+      "name": "Crow",
+      "bundleIdentifier": "com.kdt.livecontainer",
+      "developerName": "Worrcc",
+      "subtitle": "Launcher, installer and updater",
+      "localizedDescription": "Steam-style launcher built on LiveContainer (AGPL-3.0 fork).",
+      "iconURL": "https://raw.githubusercontent.com/Worrcc/crow-lc/main/assets/crow-icon.png",
+      "tintColor": "1A9FFF",
+      "category": "utilities",
+      "screenshotURLs": [],
+      "versions": [
+        {
+          "version": "3.8.14.6",
+          "date": "2026-11-28T00:24:36Z",
+          "size": 5113730,
+          "minOSVersion": "16.0",
+          "downloadURL": "https://github.com/Worrcc/crow-lc/releases/download/latest/Crow.ipa",
+          "localizedDescription": "Build 3.8.14.6"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

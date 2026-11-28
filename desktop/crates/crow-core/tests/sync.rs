@@ -216,8 +216,8 @@ fn worlds_new_world_keep_both_and_in_use() {
     let copy = b.root().join("New World (1) (Worc_s iPhone 2026-11-27)");
     assert_eq!(fs::read_to_string(copy.join("level.dat")).unwrap(), "L-a");
     assert_eq!(fs::read_to_string(w.join("level.dat")).unwrap(), "L-b!");
-    // the copy is a new stream, pushed on the next sync
-    let r = eb.sync_game(&b.game(&s)).unwrap();
+    // the copy is a new stream, pushed on the next sync without a first-sync confirmation
+    let r = eb.sync_game_gated(&b.game(&s), &Default::default(), None).unwrap();
     assert_eq!(r.len(), 2);
     assert!(r.iter().any(|(_, o)| matches!(o, Ok(Outcome::Pushed { .. }))));
     assert!(r.iter().any(|(_, o)| matches!(o, Ok(Outcome::UpToDate))));
@@ -383,4 +383,179 @@ fn newer_head_is_refused() {
     store.put_raw(k, serde_json::to_vec(&v).unwrap());
     let e = a.engine(&store).sync_stream(&a.game(&s), &main_stream()).unwrap_err();
     assert_eq!(e.kind, ErrorKind::UpdateCrow);
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let t = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &t);
+        } else {
+            fs::copy(e.path(), t).unwrap();
+        }
+    }
+}
+
+/// A Horizon installed outside Crow: discovery, the first-sync gate, status and a round trip, on a
+/// temp copy of the vector world layout (never a real game home).
+#[test]
+fn external_install_discovery_gate_and_round_trip() {
+    use crow_core::sync::engine::{check_root, in_use, local_worlds};
+    use std::collections::HashSet;
+    let store = FakeStore::default();
+    let s = saves_worlds();
+    let (a, b) = (Dev::new("Linux PC"), Dev::new("Worc's iPhone"));
+    let vector = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/zip-store-v1/world");
+
+    // missing or wrong save folder
+    assert!(check_root(&a.root()).unwrap_err().contains("does not exist"));
+    write(&a.root(), "a file");
+    assert!(check_root(&a.root()).unwrap_err().contains("not a folder"));
+    fs::remove_file(a.root()).unwrap();
+    fs::create_dir_all(a.root()).unwrap();
+    check_root(&a.root()).unwrap();
+    assert!(local_worlds(&s, &a.root()).unwrap().is_empty(), "No worlds found");
+
+    // discovery: two worlds, a stray file, an empty folder and a dot folder
+    copy_dir(&vector, &a.root().join("Big World"));
+    world(&a, "Alpha", "L1");
+    write(&a.root().join("stray.txt"), "x");
+    fs::create_dir_all(a.root().join("Empty")).unwrap();
+    copy_dir(&vector, &a.root().join(".hidden"));
+    let ws = local_worlds(&s, &a.root()).unwrap();
+    assert_eq!(ws.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["Alpha", "Big World"]);
+    let big = &ws[1];
+    // session.lock and level.dat_new are not counted
+    let lock_and_temp = fs::metadata(vector.join("session.lock")).unwrap().len() + fs::metadata(vector.join("level.dat_new")).unwrap().len();
+    let all: u64 = zip_sizes(&vector);
+    assert_eq!(big.size, all - lock_and_temp);
+    assert!(big.modified.is_some() && big.stream.folder.as_deref() == Some("Big World"));
+
+    // the bucket side, before any approval: never synced, push planned, nothing uploaded
+    let ea = a.engine(&store);
+    let ws = ea.worlds(&a.game(&s)).unwrap();
+    assert!(ws.iter().all(|w| w.status == "neverSynced" && w.first.as_deref() == Some("push")), "{ws:?}");
+    let none = HashSet::new();
+    let r = ea.sync_game_gated(&a.game(&s), &none, None).unwrap();
+    assert!(r.iter().all(|(s, o)| {
+        let expected = if s.folder.as_deref() == Some("Empty") { Outcome::Nothing } else { Outcome::FirstSync };
+        o.as_ref().unwrap() == &expected
+    }));
+    assert!(store.list("p/", None).unwrap().0.is_empty(), "nothing uploaded without confirmation");
+
+    // approve only Big World, via a per-world sync
+    let key = big.stream.key.clone();
+    let ok: HashSet<String> = [key.clone()].into();
+    let r = ea.sync_game_gated(&a.game(&s), &ok, Some(&key)).unwrap();
+    assert_eq!(r.len(), 1);
+    assert!(matches!(r[0].1, Ok(Outcome::Pushed { .. })));
+    let ws = ea.worlds(&a.game(&s)).unwrap();
+    let st = |ws: &[crow_core::sync::engine::World], n: &str| ws.iter().find(|w| w.name == n).unwrap().status.clone();
+    assert_eq!(st(&ws, "Big World"), "inSync");
+    assert_eq!(st(&ws, "Alpha"), "neverSynced");
+    // once synced, the gate no longer applies
+    let r = ea.sync_game_gated(&a.game(&s), &none, None).unwrap();
+    assert!(r.iter().any(|(s, o)| s.key == key && o.as_ref().unwrap() == &Outcome::UpToDate));
+
+    // the other device sees it as a pull, gated too
+    let eb = b.engine(&store);
+    let wb = eb.worlds(&b.game(&s)).unwrap();
+    assert_eq!((wb[0].name.as_str(), wb[0].status.as_str(), wb[0].first.as_deref(), wb[0].remote_device.as_deref()), ("Big World", "neverSynced", Some("pull"), Some("Linux PC")));
+    assert_eq!(eb.sync_game_gated(&b.game(&s), &none, None).unwrap()[0].1.as_ref().unwrap(), &Outcome::FirstSync);
+    assert!(!b.root().join("Big World").exists());
+    let r = eb.sync_game_gated(&b.game(&s), &ok, None).unwrap();
+    assert!(matches!(r[0].1, Ok(Outcome::Pulled { .. })));
+    let bw = b.root().join("Big World");
+    assert_eq!(fs::read(bw.join("Über/ä.txt")).unwrap(), fs::read(vector.join("Über/ä.txt")).unwrap());
+    assert_eq!(fs::read(bw.join("dimensions/minecraft/overworld/region/r.0.0.mca")).unwrap(), fs::read(vector.join("dimensions/minecraft/overworld/region/r.0.0.mca")).unwrap());
+    assert!(!bw.join("session.lock").exists() && !bw.join("level.dat_new").exists());
+
+    // change on b -> local changes there, remote changes on a; a pulls with a safety backup
+    *b.clock.lock().unwrap() += Duration::minutes(5);
+    write(&bw.join("level.dat"), "played on the phone");
+    assert_eq!(st(&eb.worlds(&b.game(&s)).unwrap(), "Big World"), "localChanges");
+    eb.sync_game_gated(&b.game(&s), &none, None).unwrap();
+    assert_eq!(st(&ea.worlds(&a.game(&s)).unwrap(), "Big World"), "remoteChanges");
+
+    // a world open in the game: in use, never touched
+    let aw = a.root().join("Big World");
+    let lockf = fs::OpenOptions::new().write(true).open(aw.join("session.lock")).unwrap();
+    lockf.try_lock().unwrap();
+    assert!(in_use(&aw, Some("session.lock")));
+    assert_eq!(st(&ea.worlds(&a.game(&s)).unwrap(), "Big World"), "inUse");
+    let r = ea.sync_game_gated(&a.game(&s), &none, Some(&key)).unwrap();
+    assert_eq!(r[0].1.as_ref().unwrap(), &Outcome::InUse);
+    assert_ne!(fs::read_to_string(aw.join("level.dat")).unwrap(), "played on the phone");
+    drop(lockf);
+    assert!(!in_use(&aw, Some("session.lock")));
+    assert!(!in_use(&a.root().join("Alpha-missing"), Some("session.lock")));
+
+    let r = ea.sync_game_gated(&a.game(&s), &none, Some(&key)).unwrap();
+    assert!(matches!(r[0].1, Ok(Outcome::Pulled { .. })));
+    assert_eq!(fs::read_to_string(aw.join("level.dat")).unwrap(), "played on the phone");
+    let backups = fs::read_dir(a.dir.path().join(format!("crow/sync-backups/app.worlds/{key}"))).unwrap().count();
+    assert_eq!(backups, 1);
+    assert_eq!(st(&ea.worlds(&a.game(&s)).unwrap(), "Big World"), "inSync");
+    // Alpha was never confirmed and is still not in the bucket
+    assert_eq!(store.list("p/crow/v1/app.worlds/", Some("/")).unwrap().1.len(), 1);
+}
+
+fn zip_sizes(dir: &Path) -> u64 {
+    fs::read_dir(dir).unwrap().map(|e| {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() { zip_sizes(&e.path()) } else { e.metadata().unwrap().len() }
+    }).sum()
+}
+
+#[test]
+fn first_sync_adopt_conflict_and_changed_root() {
+    let store = FakeStore::default();
+    let saves = saves_worlds();
+    let (a, b) = (Dev::new("PC"), Dev::new("Phone"));
+    world(&a, "World", "same save");
+    let key = crow_core::sync::engine::stream_key(&saves, "World");
+    let approved = [key.clone()].into();
+    let none = Default::default();
+    a.engine(&store).sync_game_gated(&a.game(&saves), &approved, None).unwrap();
+    copy_dir(&a.root().join("World"), &b.root().join("World"));
+    let eb = b.engine(&store);
+    assert_eq!(eb.worlds(&b.game(&saves)).unwrap()[0].first.as_deref(), Some("adopt"));
+    let contents = || store.list("p/", None).unwrap().0.into_iter().map(|o| (o.key.clone(), store.raw(&o.key))).collect::<Vec<_>>();
+    let before = contents();
+    assert_eq!(eb.sync_game_gated(&b.game(&saves), &none, None).unwrap()[0].1.as_ref().unwrap(), &Outcome::FirstSync);
+    assert_eq!(before, contents());
+    assert_eq!(eb.sync_game_gated(&b.game(&saves), &approved, None).unwrap()[0].1.as_ref().unwrap(), &Outcome::Adopted);
+
+    // A different per-device root must not inherit the first root's approval or baseline.
+    let override_root = b.dir.path().join("override/saves");
+    copy_dir(&a.root().join("World"), &override_root.join("World"));
+    write(&override_root.join("World/level.dat"), "a different local save");
+    let game = Game { app_id: "app", saves: &saves, root: override_root.clone() };
+    assert_eq!(eb.worlds(&game).unwrap()[0].status, "neverSynced");
+    assert_eq!(eb.sync_game_gated(&game, &none, None).unwrap()[0].1.as_ref().unwrap(), &Outcome::FirstSync);
+
+    let lock = fs::OpenOptions::new().write(true).open(override_root.join("World/session.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(eb.sync_game_gated(&game, &none, None).unwrap()[0].1.as_ref().unwrap(), &Outcome::InUse);
+    drop(lock);
+    assert!(matches!(eb.sync_game_gated(&game, &approved, None).unwrap()[0].1, Ok(Outcome::Conflict(_))));
+    assert_eq!(before, contents(), "adopt, previews and conflicts never upload");
+    assert_eq!(fs::read_to_string(override_root.join("World/level.dat")).unwrap(), "a different local save");
+}
+
+#[test]
+fn empty_save_sets_need_no_confirmation_or_writes() {
+    let store = FakeStore::default();
+    let device = Dev::new("PC");
+    for saves in [saves_none(), saves_worlds()] {
+        fs::create_dir_all(device.root().join("Empty")).unwrap();
+        let eng = device.engine(&store);
+        let game = device.game(&saves);
+        assert!(eng.worlds(&game).unwrap().is_empty());
+        assert!(eng.sync_game_gated(&game, &Default::default(), None).unwrap().iter().all(|(_, r)| r.as_ref().unwrap() == &Outcome::Nothing));
+    }
+    assert!(store.list("p/", None).unwrap().0.is_empty());
+    assert!(!device.root().join("Empty/session.lock").exists());
 }

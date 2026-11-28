@@ -96,6 +96,8 @@ pub enum Outcome {
     DeletedHere { name: String },
     Conflict(ConflictInfo),
     Ignored,
+    /// Never synced on this device and not confirmed yet (`sync_game_gated`): nothing was done.
+    FirstSync,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -195,7 +197,7 @@ impl Game<'_> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct StreamRef {
     pub key: String,
     /// Folder name if known locally (split folders).
@@ -248,13 +250,20 @@ impl Engine<'_> {
         self.data_dir.join("sync").join(g.game_id()).join(format!("{key}.json"))
     }
     pub fn load_state(&self, g: &Game, key: &str) -> State {
-        fs::read(self.state_path(g, key)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let value: serde_json::Value = fs::read(self.state_path(g, key)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // An override (or HORIZON_HOME change) points at a different save set: ask again.
+        if value.get("localRoot").is_some_and(|r| r != &serde_json::json!(g.root)) {
+            return State::default();
+        }
+        serde_json::from_value(value).unwrap_or_default()
     }
     fn save_state(&self, g: &Game, key: &str, s: &State) -> R<()> {
         let p = self.state_path(g, key);
         fs::create_dir_all(p.parent().unwrap())?;
         let tmp = p.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(s).unwrap())?;
+        let mut value = serde_json::to_value(s).unwrap();
+        value["localRoot"] = serde_json::json!(g.root);
+        fs::write(&tmp, serde_json::to_vec_pretty(&value).unwrap())?;
         fs::rename(tmp, p)?;
         Ok(())
     }
@@ -323,6 +332,79 @@ impl Engine<'_> {
             let r = self.sync_stream(g, &s);
             (s, r)
         }).collect())
+    }
+
+    /// Like `sync_game`, but a stream never synced on this device runs only if its key is in
+    /// `approved` (else `Outcome::FirstSync`), and `only` limits the run to one stream key.
+    pub fn sync_game_gated(&self, g: &Game, approved: &HashSet<String>, only: Option<&str>) -> R<Vec<(StreamRef, R<Outcome>)>> {
+        self.recover(g);
+        Ok(self
+            .streams(g)?
+            .into_iter()
+            .filter(|s| only.is_none_or(|k| k == s.key))
+            .map(|s| {
+                let r = if in_use(&g.dir(s.folder.as_deref().unwrap_or("main")), g.saves.lock.as_deref()) {
+                    Ok(Outcome::InUse)
+                } else if never_synced(&self.load_state(g, &s.key)) && !approved.contains(&s.key) {
+                    self.get_head(g, &s.key).and_then(|head| {
+                        let name = self.name_for(g, &s, &State::default(), head.as_ref().map(|h| &h.0))?;
+                        Ok(if head.is_none() && self.files(g, &g.dir(&name))?.is_empty() { Outcome::Nothing } else { Outcome::FirstSync })
+                    })
+                } else {
+                    self.sync_stream(g, &s)
+                };
+                (s, r)
+            })
+            .collect())
+    }
+
+    /// Every save of the game with its size and sync status, without changing anything.
+    pub fn worlds(&self, g: &Game) -> R<Vec<World>> {
+        let local = local_worlds(g.saves, &g.root)?;
+        let mut out = vec![];
+        for s in self.streams(g)? {
+            let st = self.load_state(g, &s.key);
+            let head = self.get_head(g, &s.key)?.map(|h| h.0);
+            let mut w = match local.iter().find(|w| w.stream.key == s.key) {
+                Some(w) => w.clone(),
+                None if head.is_none() => continue, // empty folder or stale state: nothing to show
+                None => World {
+                    stream: s.clone(),
+                    name: s.folder.clone().or_else(|| st.folder.clone()).or_else(|| head.as_ref().map(|h| h.name.clone())).unwrap_or_default(),
+                    ..Default::default()
+                },
+            };
+            w.name = self.name_for(g, &s, &st, head.as_ref())?;
+            let local_exists = w.files > 0;
+            w.remote_size = head.as_ref().map(|h| h.snapshot.size);
+            w.remote_device = head.as_ref().map(|h| h.device.name.clone());
+            w.status = if st.ignored {
+                "ignored"
+            } else if in_use(&g.dir(&w.name), g.saves.lock.as_deref()) {
+                "inUse"
+            } else if never_synced(&st) {
+                w.first = Some(match (local_exists, head.is_some()) {
+                    (true, false) => "push",
+                    (false, _) => "pull",
+                    (true, true) => "adopt",
+                }.into());
+                "neverSynced"
+            } else {
+                let local_changed = local_exists && st.fingerprint.as_deref() != Some(w.fingerprint.as_str());
+                let remote_changed = head.as_ref().is_some_and(|h| Some(&h.revision) != st.last_synced_revision.as_ref());
+                match (local_exists, head.is_some(), local_changed, remote_changed) {
+                    (false, _, _, _) => "deletedHere",
+                    (true, false, _, _) => "localChanges",
+                    (_, _, false, false) => "inSync",
+                    (_, _, true, false) => "localChanges",
+                    (_, _, false, true) => "remoteChanges",
+                    (_, _, true, true) => "conflict",
+                }
+            }
+            .into();
+            out.push(w);
+        }
+        Ok(out)
     }
 
     /// Section 5 for one stream, rerun after a lost race (412).
@@ -615,6 +697,8 @@ impl Engine<'_> {
                     return Err(other("cannot make a name for the copy"));
                 }
                 self.pull_into(g, &s.key, &copy, &h, None, Lock(None), false)?;
+                // the user chose this copy, so its first push needs no extra confirmation
+                self.save_state(g, &stream_key(g.saves, &copy), &State { folder: Some(copy.clone()), pending: Some("push".into()), ..Default::default() })?;
                 self.keep_this(g, s, &name, h, etag, lock)
             }
             Resolution::StopSyncing => unreachable!(),
@@ -692,6 +776,93 @@ impl Engine<'_> {
             }
         }
     }
+}
+
+/// Not synced on this device yet and not waiting on an approved first sync (a pending retry or a
+/// Keep both copy counts as approved).
+fn never_synced(st: &State) -> bool {
+    st.last_synced_revision.is_none() && st.pending.is_none() && !st.ignored
+}
+
+/// One save (a world, or `main` for `split: none`) for the app page.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct World {
+    pub stream: StreamRef,
+    pub name: String,
+    /// Bytes of the synced files only (excludes `session.lock`, `*_new`...).
+    pub size: u64,
+    pub files: usize,
+    /// Newest synced file, RFC 3339.
+    pub modified: Option<String>,
+    /// `local` (no bucket asked), `inSync`, `localChanges`, `remoteChanges`, `conflict`,
+    /// `neverSynced`, `inUse`, `deletedHere` or `ignored`.
+    pub status: String,
+    /// For `neverSynced`: `push`, `pull` or `adopt` (if identical, else the conflict dialog).
+    pub first: Option<String>,
+    pub remote_size: Option<u64>,
+    pub remote_device: Option<String>,
+    #[serde(skip)]
+    pub fingerprint: String,
+}
+
+/// The save folder must exist and be a folder.
+pub fn check_root(root: &Path) -> Result<(), String> {
+    match fs::metadata(root) {
+        Ok(m) if m.is_dir() => Ok(()),
+        Ok(_) => Err(format!("{} is not a folder", root.display())),
+        Err(_) => Err(format!("{} does not exist", root.display())),
+    }
+}
+
+/// Local saves under `root` with synced files, sorted by name. Read only: no lock file is created.
+pub fn local_worlds(saves: &Saves, root: &Path) -> std::io::Result<Vec<World>> {
+    let mut dirs = vec![];
+    if saves.split == "none" {
+        dirs.push(("main".to_string(), root.to_path_buf()));
+    } else if root.is_dir() {
+        for e in fs::read_dir(root)? {
+            let e = e?;
+            if let (true, Ok(n)) = (e.file_type()?.is_dir(), e.file_name().into_string()) {
+                if valid_folder(&n) {
+                    dirs.push((n, e.path()));
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for (name, dir) in dirs {
+        let files = zipstore::list_files(&dir, &saves.include, &saves.exclude)?;
+        let busy = in_use(&dir, saves.lock.as_deref());
+        if files.is_empty() && !busy {
+            continue;
+        }
+        let newest = files.iter().map(|f| f.mtime_ns).max().unwrap_or(0);
+        out.push(World {
+            stream: StreamRef { key: stream_key(saves, &name), folder: (saves.split != "none").then(|| name.clone()) },
+            size: files.iter().map(|f| f.size).sum(),
+            files: files.len(),
+            modified: DateTime::<Utc>::from_timestamp((newest / 1_000_000_000) as i64, 0).map(rfc3339),
+            status: if busy { "inUse" } else { "local" }.into(),
+            fingerprint: zipstore::fingerprint(&files),
+            name,
+            ..Default::default()
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// True if another process holds the OS lock on `<dir>/<lock>`. Opens the file read only and never
+/// creates it (a missing lock file means nobody has the world open).
+pub fn in_use(dir: &Path, lock: Option<&str>) -> bool {
+    let Some(lock) = lock else { return false };
+    let f = match File::open(dir.join(lock)) {
+        Ok(f) => f,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+    };
+    // A permission or unsupported-lock error must never make a world look safe to sync.
+    f.try_lock().is_err()
 }
 
 pub fn sha256_file(p: &Path) -> std::io::Result<String> {

@@ -110,10 +110,30 @@ impl Saves {
             && (self.split == "folders" || self.split == "none")
     }
 
+    /// This platform's save folder: the per-device override if set, else the manifest path with
+    /// `$HORIZON_HOME` honoured. `None` if the manifest has no path for this system.
+    pub fn root_for(&self, override_path: Option<&str>) -> Option<PathBuf> {
+        resolve_root(self.paths.get(platform())?, override_path, std::env::var_os("HORIZON_HOME").as_deref())
+    }
+
     /// This platform's save folder with `{data}` / `{home}` expanded.
     pub fn local_root(&self) -> Option<PathBuf> {
         expand(self.paths.get(platform())?)
     }
+}
+
+/// `override_path` (expanded) if not empty; else `template`, where a leading `{data}/horizon` becomes
+/// `horizon_home` when that is set, because Horizon itself uses `$HORIZON_HOME` as its game home.
+pub fn resolve_root(template: &str, override_path: Option<&str>, horizon_home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    if let Some(o) = override_path.map(str::trim).filter(|o| !o.is_empty()) {
+        return expand(o);
+    }
+    if let (Some(h), Some(rest)) = (horizon_home.filter(|h| !h.is_empty()), template.strip_prefix("{data}/horizon")) {
+        if rest.is_empty() || rest.starts_with('/') {
+            return Some(rest.split('/').filter(|s| !s.is_empty()).fold(PathBuf::from(h), |p, s| p.join(s)));
+        }
+    }
+    expand(template)
 }
 
 /// Expands `{data}` (`dirs::data_dir()`) and `{home}`; `/` separators are fine on every OS.
@@ -189,6 +209,29 @@ mod tests {
         assert_eq!(a.desktop["windows"].sha256.as_deref(), Some("ab"));
         assert!(a.saves.as_ref().unwrap().valid());
         assert!(a.saves.as_ref().unwrap().local_root().unwrap().ends_with("crow-test-saves"));
+    }
+
+    #[test]
+    fn external_install_root() {
+        use std::ffi::OsStr;
+        let data = dirs::data_dir().unwrap();
+        let home = dirs::home_dir().unwrap();
+        let t = "{data}/horizon/saves";
+        assert_eq!(resolve_root(t, None, None).unwrap(), data.join("horizon").join("saves"));
+        assert_eq!(resolve_root("{home}/crow-test-saves", None, None).unwrap(), home.join("crow-test-saves"));
+        // $HORIZON_HOME replaces the game home, also with a trailing slash in the env value
+        assert_eq!(resolve_root(t, None, Some(OsStr::new("/opt/hz"))).unwrap(), PathBuf::from("/opt/hz").join("saves"));
+        assert_eq!(resolve_root(t, None, Some(OsStr::new(""))).unwrap(), data.join("horizon").join("saves"));
+        // but only for Horizon's folder
+        assert_eq!(resolve_root("{data}/horizonx/saves", None, Some(OsStr::new("/opt/hz"))).unwrap(), data.join("horizonx").join("saves"));
+        assert_eq!(resolve_root("{home}/crow-test-saves", None, Some(OsStr::new("/opt/hz"))).unwrap(), home.join("crow-test-saves"));
+        // the per-app override wins over both
+        assert_eq!(resolve_root(t, Some(" /srv/worlds "), Some(OsStr::new("/opt/hz"))).unwrap(), PathBuf::from("/srv/worlds"));
+        assert_eq!(resolve_root(t, Some("{home}/w"), None).unwrap(), home.join("w"));
+        assert_eq!(resolve_root(t, Some("  "), None).unwrap(), data.join("horizon").join("saves"));
+        // no path for this system = not syncable
+        let s: Saves = serde_json::from_str(r#"{"id":"w","split":"folders","paths":{"ios":"Documents/saves"}}"#).unwrap();
+        assert!(s.root_for(Some("/x")).is_none());
     }
 
     #[test]

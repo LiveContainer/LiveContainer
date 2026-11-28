@@ -208,6 +208,52 @@ pub fn launch(crow_dir: &Path, id: &str, rec: &Installed) -> std::io::Result<Chi
     c.spawn()
 }
 
+/// Splits a launch command into program and arguments: whitespace separates, `"` groups (so
+/// `"C:\Program Files\x.exe" --a` works). No other escapes.
+pub fn split_command(s: &str) -> std::io::Result<Vec<String>> {
+    let (mut out, mut cur, mut quoted, mut any) = (vec![], String::new(), false, false);
+    for c in s.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(cur);
+    }
+    if quoted {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Unclosed double quote in launch command"));
+    }
+    if out.first().is_none_or(|s| s.is_empty()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "The launch command is empty"));
+    }
+    Ok(out)
+}
+
+/// Starts a user-set launch command for an app installed outside Crow, in `cwd` if it exists.
+pub fn launch_command(cmd: &str, cwd: Option<&Path>) -> std::io::Result<Child> {
+    let parts = split_command(cmd)?;
+    let (exe, args) = parts.split_first().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "the launch command is empty"))?;
+    let mut c = Command::new(crate::manifest::expand(exe).unwrap_or_else(|| exe.into()));
+    c.args(args);
+    if let Some(d) = cwd.filter(|d| d.is_dir()) {
+        c.current_dir(d);
+    }
+    c.spawn()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +262,16 @@ mod tests {
     fn app(build: u64, desktop: bool) -> App {
         let d = if desktop { r#","desktop":{"linux":{"url":"u","archive":"none","exec":"a"},"windows":{"url":"u","archive":"none","exec":"a"},"macos":{"url":"u","archive":"none","exec":"a"}}"# } else { "" };
         parse(format!(r#"{{"schema":1,"apps":[{{"id":"a","name":"A","version":"1","build":{build}{d}}}]}}"#).as_bytes()).unwrap().apps.remove(0)
+    }
+
+    #[test]
+    fn launch_command_split() {
+        assert_eq!(split_command(r#"  "C:\Program Files\Horizon\horizon.exe" --play  "a b"  x "" "#).unwrap(), vec![r"C:\Program Files\Horizon\horizon.exe", "--play", "a b", "x", ""]);
+        assert_eq!(split_command("/usr/bin/horizon").unwrap(), vec!["/usr/bin/horizon"]);
+        assert!(split_command("   ").is_err());
+        assert!(split_command("\"\" --arg").is_err());
+        assert!(split_command("\"unfinished path").is_err());
+        assert!(launch_command(" ", None).is_err());
     }
 
     #[test]

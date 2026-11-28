@@ -27,7 +27,7 @@ struct CrowLaunchCover: View {
                 CrowIconView(url: app?.icon, name: app?.name ?? "", size: 72)
                     .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
                 if let s = syncing {
-                    Text("Launching \(s.app.name)…").font(.headline).foregroundColor(.white)
+                    Text("Launching \(s.app.name)…").font(.headline).foregroundColor(.crowTextPrimary)
                         .multilineTextAlignment(.center)
                     Text("Syncing saves…").font(.subheadline).foregroundColor(.crowText)
                     CrowProgressLine(value: s.total > 0 && s.phase != .applying ? min(1, Double(s.done) / Double(s.total)) : nil, height: 6)
@@ -36,7 +36,7 @@ struct CrowLaunchCover: View {
                     VStack(spacing: 8) {
                         if s.canSkip {
                             Button("Play without syncing") { sync.playWithoutSyncing() }
-                                .buttonStyle(CrowButton(kind: .tinted))
+                                .buttonStyle(CrowButton(kind: .install))
                                 .disabled(s.phase == .applying)
                         }
                         Button("Cancel") { sync.cancelPlay() }
@@ -49,7 +49,7 @@ struct CrowLaunchCover: View {
                     .frame(maxWidth: 280)
                     .padding(.top, 8)
                 } else {
-                    Text(launching ?? "Launching \(app?.name ?? "")…").font(.headline).foregroundColor(.white)
+                    Text(launching ?? "Launching \(app?.name ?? "")…").font(.headline).foregroundColor(.crowTextPrimary)
                         .multilineTextAlignment(.center)
                     ProgressView().tint(.crowBlue)
                     Button("Hide", action: hide)
@@ -94,7 +94,7 @@ struct CrowSyncStatusCard: View {
                 }
                 Spacer(minLength: 8)
                 Button("Turn on") { sync.setOn(app, true) }
-                    .buttonStyle(CrowButton(kind: .tinted, compact: true))
+                    .buttonStyle(CrowButton(kind: .install, compact: true))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
@@ -116,7 +116,7 @@ struct CrowSyncStatusCard: View {
                     ProgressView().tint(.crowBlue).frame(minWidth: 44, minHeight: 44)
                 } else {
                     Button("Sync now") { Task { await sync.syncApp(app, reason: .manual) } }
-                        .buttonStyle(CrowButton(kind: .plain, compact: true))
+                        .buttonStyle(CrowButton(kind: .ghost, compact: true))
                         .disabled(sync.play != nil)
                 }
             }
@@ -167,7 +167,7 @@ struct CrowConflictSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Choose which save to keep").font(.title3.bold()).foregroundColor(.white)
+                        Text("Choose which save to keep").font(.title3.bold()).foregroundColor(.crowTextPrimary)
                         Text(isWorld ? "\(item.app.name) · \(c.stream.folder)" : item.app.name)
                             .font(.subheadline).foregroundColor(.crowDim)
                         Text("Both devices changed it since the last sync. Nothing changes until you choose.")
@@ -186,13 +186,13 @@ struct CrowConflictSheet: View {
                         }
                         .buttonStyle(CrowButton(kind: .install))
                         Button("Keep other device") { choose(.keepOther) }
-                            .buttonStyle(CrowButton(kind: .tinted))
+                            .buttonStyle(CrowButton(kind: .install))
                         if isWorld {
                             Button("Keep both") {
                                 pinChoice = .keepBoth
                                 if c.remote.pinned.count >= SyncEngine.maxPins { confirmDropPin = true } else { choose(.keepBoth) }
                             }
-                                .buttonStyle(CrowButton(kind: .plain))
+                                .buttonStyle(CrowButton(kind: .ghost))
                         }
                     }
                     .disabled(working)
@@ -228,7 +228,7 @@ struct CrowConflictSheet: View {
 
     private func side(title: String, device: String, time: String, size: Int64, build: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline).foregroundColor(.white)
+            Text(title).font(.headline).foregroundColor(.crowTextPrimary)
             row("Device", device)
             row("Changed", time)
             row("Size", crowBytes(size))
@@ -287,7 +287,7 @@ struct CrowOlderVersionsView: View {
                         ForEach(versions) { v in
                             VStack(alignment: .leading, spacing: 8) {
                                 if v.game.split == .folders {
-                                    Text(v.stream.folder).font(.headline).foregroundColor(.white)
+                                    Text(v.stream.folder).font(.headline).foregroundColor(.crowTextPrimary)
                                 }
                                 Text("\(v.pin.device) · \(syncDate(iso: v.pin.createdAt)) · \(crowBytes(v.pin.size))")
                                     .font(.subheadline).foregroundColor(.crowText)
@@ -295,7 +295,7 @@ struct CrowOlderVersionsView: View {
                                     Button("Restore") { run { try await sync.restore(app, v) } }
                                         .buttonStyle(CrowButton(kind: .install))
                                     Button("Delete") { confirmDelete = v }
-                                        .buttonStyle(CrowButton(kind: .plain))
+                                        .buttonStyle(CrowButton(kind: .ghost))
                                 }
                                 .disabled(busy)
                             }
@@ -416,7 +416,7 @@ struct CrowSyncSettingsView: View {
                         testing = false
                     }
                 } label: {
-                    if testing { ProgressView().tint(.white) } else { Text("Test connection") }
+                    if testing { ProgressView().tint(.crowTextPrimary) } else { Text("Test connection") }
                 }
                 .buttonStyle(CrowButton(kind: .install))
                 .disabled(testing)
@@ -442,7 +442,7 @@ struct CrowSyncSettingsView: View {
                     }
                     .crowCard(padding: 0)
                     Button("Sync now") { Task { await sync.syncAll(.manual) } }
-                        .buttonStyle(CrowButton(kind: .plain))
+                        .buttonStyle(CrowButton(kind: .ghost))
                         .disabled(!sync.isEnabled)
                 }
                 if sync.isEnabled {
@@ -478,12 +478,13 @@ struct CrowSyncSettingsView: View {
         return HStack(spacing: 12) {
             CrowIconView(url: app.icon, name: app.name, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(app.name).font(.subheadline.weight(.semibold)).foregroundColor(.white).lineLimit(1)
+                Text(app.name).font(.subheadline.weight(.semibold)).foregroundColor(.crowTextPrimary).lineLimit(1)
                 Text(installed ? sync.badge(app).text : "Not installed").font(.footnote).foregroundColor(.crowDim).lineLimit(1)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: Binding(get: { sync.isOn(app) }, set: { sync.setOn(app, $0) }))
                 .labelsHidden()
+                .tint(.crowTeal)
                 .accessibilityLabel("Sync \(app.name)")
         }
         .padding(.horizontal, 16)

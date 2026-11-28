@@ -44,11 +44,51 @@ Crow keeps its own data in `<data_dir>/crow/`, where `<data_dir>` is `~/.local/s
 | `sync/<gameId>/<streamKey>.json` | Sync state per stream (SYNC.md section 4) |
 | `sync-backups/<gameId>/<streamKey>/` | Safety backups made before each pull (newest 3) |
 
+## Sync an existing Horizon
+
+Crow can sync the Horizon you already run outside Crow; no Crow download or reinstall is needed.
+
+1. Open **Settings → Save sync**. Enter the bucket, endpoint, region, prefix and device name
+   from [SYNC_SETUP.md](SYNC_SETUP.md), save, then enter and save the access key ID and secret.
+2. Click **Test connection** and wait for success.
+3. Open **Minecraft Horizon** in the Library (labelled **Installed outside Crow**). In **Sync**,
+   check the resolved save folder and detected worlds. Crow automatically honours `$HORIZON_HOME`;
+   otherwise it uses `~/.local/share/horizon/saves` on Linux, `%APPDATA%\horizon\saves` on Windows,
+   or `~/Library/Application Support/horizon/saves` on macOS. **Edit → Save folder** or **Browse**
+   sets a per-app override; it must already exist and be a directory. An empty override restores
+   the automatic path. Linux Browse uses `zenity` or `kdialog`; Edit also works without either.
+4. Turn on **Enable sync** (off by default), then click the app's **Sync now**, or one world's
+   button. The first-sync dialog lists each world, its action and the total transfer size before
+   anything uploads or downloads. **Push** uploads local world files; **pull** downloads a remote
+   save; **adopt** compares both and records the shared revision if identical. If they differ,
+   the existing conflict dialog waits for your choice. Upload totals count world-file bytes;
+   ZIP headers add a little overhead. Confirm to proceed, or cancel to leave first sync pending.
+5. Close a world before syncing it. **In use** means Horizon holds its `session.lock` OS lock;
+   Crow skips that world. Pulls back up existing synced files under Crow's `sync-backups/` first.
+
+Only the **default instance's saves** are in scope for v1; instance managers and mod storage are
+not synced. Use the same player name/account on both devices (see [SYNC.md section 0](SYNC.md#0-facts-about-horizon-saves)).
+
+With no launch command, use **Open save folder** and **Sync now**, and run Horizon as usual.
+Optionally save a **Launch command** (executable path plus arguments; double-quote paths containing
+spaces). **Play** syncs before starting that process and waits for it to exit before syncing again.
+Point it at the game process or a launcher that waits for the game; a launcher that exits early
+cannot signal when play finishes. The world lock still protects an open world.
+
+**Desktop additions to SYNC.md:** every previously unseen stream requires first-sync confirmation,
+including worlds discovered later. Known streams then sync at startup, around Play and on Sync now
+while enabled. The desktop automatically honours `HORIZON_HOME`, stores folder overrides and an
+optional launch command per app, and records the local save root in state so a different root asks
+again. Changing bucket settings turns app toggles off. These are local safeguards; the bucket
+layout and shared wire formats are unchanged. Read-only discovery does not create lock files;
+actual sync acquires the exclusive OS lock as required by the spec.
+
 ## Screens
 
 - **Library**: Updates, Installed and Available sections. Each card shows the icon, name, version,
   status pill, sync badge, and an Install, Update or Play button. Apps without a build for this
-  system show "Not on Linux" (or Windows, or macOS).
+  system but with saves for it show "Installed outside Crow" and remain syncable. Apps with
+  neither show "Not on Linux" (or Windows, or macOS).
 - **App page**: a hero blurred from the icon, Install/Update/Play, an info card, What's new, About,
   and Save sync (on/off switch, Sync now, Older versions with Restore and Delete).
 - **Download bar** at the bottom: progress, MB done of total, speed, "Verifying…", and Cancel. It
@@ -80,7 +120,7 @@ This file is its reference, since `apps.json` has no other schema document.
 
 | field | meaning |
 |---|---|
-| key | `linux`, `windows` or `macos`. A system with no key shows the app as "Not on <system>". |
+| key | `linux`, `windows` or `macos`. Without a download, an app with saves for this system shows "Installed outside Crow"; otherwise "Not on <system>". |
 | `url` | The download. GitHub release asset URLs work. |
 | `sha256` | Optional, lowercase or uppercase hex of the whole download. If present, a mismatch refuses the install. |
 | `archive` | `zip`, `tar.gz` or `none` (a single file, saved as `exec`). |
@@ -122,8 +162,9 @@ stream (SYNC.md section 8).
 
 Crow reads `saves` from `apps.json` exactly as in [SYNC.md](SYNC.md) section 1. The folder is
 `saves.paths.<linux|windows|macos>` with `{data}` and `{home}` expanded, and it can be overridden
-per device in Settings (for example when `HORIZON_HOME` is set). Sync stays off until
-**Test connection** passes, and each app also has its own switch. Sync runs:
+per device on the app page or in Settings. `HORIZON_HOME` is honoured automatically. Sync stays off
+until **Test connection** passes, and each app's switch defaults off. New streams also require
+first-sync confirmation. For enabled apps and confirmed streams, sync runs:
 
 - at Crow startup, together with crash recovery
 - before Play, and again when the game process exits

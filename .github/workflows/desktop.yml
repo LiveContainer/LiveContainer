@@ -54,6 +54,9 @@ jobs:
       - name: Test crow-core
         run: cargo test -p crow-core --locked
 
+      - name: Test sync UI
+        run: node --test tests/ui.cjs
+
       - name: Build bundles
         run: npx --yes @tauri-apps/cli@2.12.6 build --bundles ${{ matrix.bundles }}
 

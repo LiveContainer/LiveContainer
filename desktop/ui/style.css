@@ -114,6 +114,8 @@ input:focus { border-color: var(--blue); outline: none; }
 .rowline { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .rowline:first-of-type { border-top: 0; }
 .grow { flex: 1; min-width: 0; }
+.save-path, .world b { overflow-wrap: anywhere; user-select: text; }
+.world .pill { margin-top: 4px; }
 
 .progress { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
 .progress > div { height: 100%; background: var(--blue); width: 0; transition: width .2s; }

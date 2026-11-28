@@ -24,6 +24,8 @@ struct AppSync {
     enabled: bool,
     /// Per-device override of `saves.paths.<platform>`.
     path: Option<String>,
+    /// For an app installed outside Crow: program and arguments to start it (empty = no Play).
+    launch: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -116,6 +118,9 @@ struct Inner {
     pending: Vec<Pending>,
     /// Cached so `state()` never waits on the OS keyring.
     has_keys: bool,
+    /// (app id, stream key) whose first sync the user confirmed in this session.
+    // shortcut: kept in memory only, so a first sync that did not finish asks again after a restart
+    approved: HashSet<(String, String)>,
 }
 
 struct Shared {
@@ -150,6 +155,11 @@ fn prefix_of(s: &SyncSettings) -> String {
     }
 }
 
+/// The app's save folder on this device: per-app override, else the manifest path ($HORIZON_HOME honoured).
+fn save_root(a: &App, cfg: Option<&AppSync>) -> Option<PathBuf> {
+    a.saves.as_ref().filter(|s| s.valid())?.root_for(cfg.and_then(|c| c.path.as_deref()))
+}
+
 fn changed(app: &AppHandle) {
     let _ = app.emit("changed", ());
 }
@@ -169,13 +179,17 @@ fn state(st: S) -> Value {
                 .map(|a| {
                     let rec = db.apps.get(&a.id);
                     let sync = g.settings.sync.apps.get(&a.id).cloned().unwrap_or_default();
+                    let root = save_root(a, Some(&sync));
                     json!({
                         "app": a,
                         "status": install::status(a, rec),
                         "installed": rec,
                         "running": g.running.contains(&a.id),
                         "hasSaves": a.saves.as_ref().is_some_and(|s| s.valid()),
-                        "savePath": a.saves.as_ref().and_then(|s| sync.path.clone().map(PathBuf::from).or_else(|| s.local_root())).map(|p| p.display().to_string()),
+                        // a save folder for this system: the app can sync even when Crow did not install it
+                        "syncable": root.is_some(),
+                        "saveRootExists": root.as_ref().is_some_and(|r| r.is_dir()),
+                        "savePath": root.map(|p| p.display().to_string()),
                         "sync": sync,
                         "badge": g.badges.get(&a.id),
                     })
@@ -260,23 +274,39 @@ fn cancel_download(st: S) {
 }
 
 #[tauri::command]
-fn play(app: AppHandle, st: S, id: String) -> Result<(), String> {
+fn play(app: AppHandle, st: S, id: String, approve: Option<Vec<String>>) -> Result<(), String> {
     let a = find_app(&st, &id)?;
-    let rec = InstallDb::load(&crow_core::crow_dir()).apps.get(&id).cloned().ok_or("not installed")?;
+    let rec = InstallDb::load(&crow_core::crow_dir()).apps.get(&id).cloned();
+    let (launch, root) = {
+        let g = st.inner.lock().unwrap();
+        let cfg = g.settings.sync.apps.get(&id).cloned().unwrap_or_default();
+        (cfg.launch.trim().to_string(), save_root(&a, Some(&cfg)))
+    };
+    if rec.is_none() && launch.is_empty() {
+        return Err("not installed".into());
+    }
     if !st.inner.lock().unwrap().running.insert(id.clone()) {
         return Err(format!("{} is already running", a.name));
+    }
+    if let Some(keys) = approve {
+        st.inner.lock().unwrap().approved.extend(keys.into_iter().map(|k| (id.clone(), k)));
     }
     changed(&app);
     std::thread::spawn(move || {
         // sync before launch; sync errors never block play
-        run_sync(&app, Some(vec![id.clone()]));
+        run_sync(&app, Some(vec![id.clone()]), None);
         let st = app.state::<Arc<Shared>>();
-        match install::launch(&crow_core::crow_dir(), &id, &rec) {
+        let child = match &rec {
+            Some(rec) => install::launch(&crow_core::crow_dir(), &id, rec),
+            // installed outside Crow: start in the game home (the folder holding the save folder)
+            None => install::launch_command(&launch, root.as_deref().and_then(|r| r.parent())),
+        };
+        match child {
             Ok(mut child) => {
                 let _ = child.wait();
                 st.inner.lock().unwrap().running.remove(&id);
                 changed(&app);
-                run_sync(&app, Some(vec![id]));
+                run_sync(&app, Some(vec![id]), None);
             }
             Err(e) => {
                 st.inner.lock().unwrap().running.remove(&id);
@@ -317,6 +347,8 @@ async fn save_settings(app: AppHandle, s: SettingsIn) -> Result<(), String> {
         let key = |x: &Settings| (x.sync.endpoint.clone(), x.sync.bucket.clone(), x.sync.prefix.clone(), x.sync.region.clone());
         if key(&n) != key(&old) {
             n.sync.enabled = false; // another bucket needs a new connection test
+            n.sync.apps.values_mut().for_each(|a| a.enabled = false);
+            g.approved.clear();
         }
         n.save()?;
         let r = n.manifest_url != old.manifest_url;
@@ -360,7 +392,7 @@ async fn test_connection(app: AppHandle) -> Result<String, String> {
         changed(&app);
         if r.is_ok() {
             let h = app.clone();
-            std::thread::spawn(move || run_sync(&h, None));
+            std::thread::spawn(move || run_sync(&h, None, None));
         }
         r.map(|_| "Connection works. Sync is on.".to_string())
     })
@@ -370,27 +402,139 @@ async fn test_connection(app: AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn set_app_sync(app: AppHandle, st: S, id: String, enabled: bool, path: Option<String>) -> Result<(), String> {
+    let a = find_app(&st, &id)?;
+    if save_root(&a, None).is_none() {
+        return Err("No save folder for this system".into());
+    }
+    let path = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    if let Some(p) = &path {
+        engine::check_root(&manifest::expand(p).ok_or("cannot read that folder name")?)?;
+    }
     {
         let mut g = st.inner.lock().unwrap();
-        let e = g.settings.sync.apps.entry(id.clone()).or_default();
+        let mut settings = g.settings.clone();
+        let e = settings.sync.apps.entry(id.clone()).or_default();
         e.enabled = enabled;
-        e.path = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-        g.settings.save()?;
+        e.path = path;
+        settings.save()?;
+        g.settings = settings;
+        g.approved.retain(|(app_id, _)| app_id != &id);
         g.badges.remove(&id);
         g.pending.retain(|p| p.app_id != id);
     }
     changed(&app);
     if enabled {
-        std::thread::spawn(move || run_sync(&app, Some(vec![id])));
+        std::thread::spawn(move || run_sync(&app, Some(vec![id]), None));
     }
     Ok(())
 }
 
-// ------------------------------------------------------------------ sync
+#[tauri::command]
+fn set_app_launch(app: AppHandle, st: S, id: String, launch: String) -> Result<(), String> {
+    find_app(&st, &id)?;
+    if !launch.trim().is_empty() {
+        install::split_command(&launch).map_err(|e| e.to_string())?;
+    }
+    let mut g = st.inner.lock().unwrap();
+    g.settings.sync.apps.entry(id).or_default().launch = launch.trim().to_string();
+    g.settings.save()?;
+    drop(g);
+    changed(&app);
+    Ok(())
+}
 
 #[tauri::command]
-fn sync_now(app: AppHandle, id: Option<String>) {
-    std::thread::spawn(move || run_sync(&app, id.map(|i| vec![i])));
+async fn browse_save_folder() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "windows")]
+        let choices = vec![("powershell.exe", vec!["-NoProfile", "-STA", "-Command", "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $picker = New-Object System.Windows.Forms.FolderBrowserDialog; $picker.Description = 'Choose the saves folder'; if ($picker.ShowDialog() -eq 'OK') { $picker.SelectedPath }"])];
+        #[cfg(target_os = "macos")]
+        let choices = vec![("osascript", vec!["-e", "POSIX path of (choose folder with prompt \"Choose the saves folder\")"])];
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        // shortcut: Linux uses the desktop's picker command; Edit works without zenity/kdialog.
+        let choices = vec![("zenity", vec!["--file-selection", "--directory", "--title=Choose the saves folder"]), ("kdialog", vec!["--getexistingdirectory", ".", "--title", "Choose the saves folder"])];
+        for (program, args) in choices {
+            let output = match std::process::Command::new(program).args(args).output() {
+                Ok(o) => o,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            if !output.status.success() {
+                let error = String::from_utf8_lossy(&output.stderr);
+                if error.trim().is_empty() || error.contains("-128") {
+                    return Ok(None);
+                }
+                return Err(format!("Could not browse folders: {error}. Enter the path with Edit."));
+            }
+            let path = String::from_utf8(output.stdout).map_err(|e| e.to_string())?.trim().to_string();
+            if path.is_empty() { return Ok(None); }
+            engine::check_root(&PathBuf::from(&path))?;
+            return Ok(Some(path));
+        }
+        Err("No folder picker found. Install zenity or kdialog on Linux, or enter the path with Edit.".into())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_save_folder(st: S, id: String) -> Result<(), String> {
+    let a = find_app(&st, &id)?;
+    let root = save_root(&a, st.inner.lock().unwrap().settings.sync.apps.get(&id)).ok_or("No save folder for this system")?;
+    engine::check_root(&root)?;
+    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let mut child = std::process::Command::new(opener).arg(&root).spawn().map_err(|e| format!("Could not open the folder: {e}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// The app's saves with size, last change and sync status. Asks the bucket only when sync is on
+/// for the app; otherwise (or offline) lists the local saves alone. Changes nothing.
+#[tauri::command]
+async fn app_worlds(app: AppHandle, id: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<Arc<Shared>>();
+        let _gate = st.sync_gate.lock().unwrap();
+        let a = find_app(&st, &id)?;
+        let (cfg, settings) = {
+            let g = st.inner.lock().unwrap();
+            (g.settings.sync.apps.get(&id).cloned().unwrap_or_default(), g.settings.sync.clone())
+        };
+        let saves = a.saves.clone().filter(|s| s.valid()).ok_or("This app has no saves to sync")?;
+        let root = saves.root_for(cfg.path.as_deref()).ok_or("No save folder for this system")?;
+        if root.exists() && !root.is_dir() {
+            return Err(format!("{} is not a folder", root.display()));
+        }
+        let local = || engine::local_worlds(&saves, &root).map_err(|e| e.to_string());
+        let checked = settings.enabled && cfg.enabled;
+        let (worlds, remote_error) = if checked {
+            match store_from(&settings) {
+                Ok(store) => {
+                    let eng = engine_for(&app, &settings, &store, &a);
+                    match eng.worlds(&Game { app_id: &a.id, saves: &saves, root: root.clone() }) {
+                        Ok(w) => (w, None),
+                        Err(e) => (local()?, Some(e.message)),
+                    }
+                }
+                Err(e) => (local()?, Some(e)),
+            }
+        } else {
+            (local()?, None)
+        };
+        Ok(json!({ "root": root.display().to_string(), "missing": !root.is_dir(), "worlds": worlds, "checked": checked && remote_error.is_none(), "remoteError": remote_error }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ------------------------------------------------------------------ sync
+
+/// `stream` limits it to one save; `approve` confirms the first sync of those never synced here
+/// (that stream, or every stream of the app).
+#[tauri::command]
+fn sync_now(app: AppHandle, st: S, id: Option<String>, stream: Option<String>, approve: Option<Vec<String>>) {
+    if let (Some(id), Some(keys)) = (&id, approve) {
+        st.inner.lock().unwrap().approved.extend(keys.into_iter().map(|k| (id.clone(), k)));
+    }
+    std::thread::spawn(move || run_sync(&app, id.map(|i| vec![i]), stream));
 }
 
 fn engine_for<'a>(app: &AppHandle, s: &SyncSettings, store: &'a HttpStore, a: &App) -> Engine<'a> {
@@ -421,18 +565,17 @@ fn sync_targets(g: &Inner, only: Option<&[String]>) -> Vec<(App, PathBuf)> {
         .filter_map(|a| {
             let s = a.saves.as_ref().filter(|s| s.valid())?;
             let cfg = g.settings.sync.apps.get(&a.id).filter(|c| c.enabled)?;
-            let root = cfg.path.as_deref().and_then(manifest::expand).or_else(|| s.local_root())?;
-            Some((a.clone(), root))
+            Some((a.clone(), s.root_for(cfg.path.as_deref())?))
         })
         .collect()
 }
 
-fn run_sync(app: &AppHandle, only: Option<Vec<String>>) {
+fn run_sync(app: &AppHandle, only: Option<Vec<String>>, stream: Option<String>) {
     let st = app.state::<Arc<Shared>>().inner().clone();
     let _gate = st.sync_gate.lock().unwrap();
-    let (targets, settings) = {
+    let (targets, settings, approved) = {
         let g = st.inner.lock().unwrap();
-        (sync_targets(&g, only.as_deref()), g.settings.sync.clone())
+        (sync_targets(&g, only.as_deref()), g.settings.sync.clone(), g.approved.clone())
     };
     if targets.is_empty() {
         return;
@@ -456,9 +599,11 @@ fn run_sync(app: &AppHandle, only: Option<Vec<String>>) {
         let eng = engine_for(app, &settings, &store, &a);
         let saves = a.saves.clone().unwrap();
         let game = Game { app_id: &a.id, saves: &saves, root };
-        let results = eng.sync_game(&game);
+        let ok: HashSet<String> = approved.iter().filter(|(app_id, _)| *app_id == a.id).map(|(_, k)| k.clone()).collect();
+        let results = eng.sync_game_gated(&game, &ok, stream.as_deref());
         let mut g = st.inner.lock().unwrap();
-        g.pending.retain(|p| p.app_id != a.id);
+        // a one-save sync keeps the other saves' pending choices
+        g.pending.retain(|p| p.app_id != a.id || stream.as_ref().is_some_and(|k| *k != p.stream.key));
         let badge = match results {
             Err(e) => {
                 any_offline |= e.kind == ErrorKind::Offline;
@@ -471,16 +616,17 @@ fn run_sync(app: &AppHandle, only: Option<Vec<String>>) {
                     let (rank, nb) = match r {
                         Ok(Outcome::Conflict(c)) => {
                             g.pending.push(Pending { app_id: a.id.clone(), app_name: a.name.clone(), name: c.name.clone(), stream, kind: "conflict".into(), conflict: Some(c) });
-                            (5, Badge { state: "conflict".into(), text: "Conflict – click to choose".into() })
+                            (6, Badge { state: "conflict".into(), text: "Conflict – click to choose".into() })
                         }
                         Ok(Outcome::DeletedHere { name }) => {
                             g.pending.push(Pending { app_id: a.id.clone(), app_name: a.name.clone(), name, stream, kind: "deleted".into(), conflict: None });
-                            (4, Badge { state: "conflict".into(), text: "Deleted here – click to choose".into() })
+                            (5, Badge { state: "conflict".into(), text: "Deleted here – click to choose".into() })
                         }
                         Err(e) => {
                             any_offline |= e.kind == ErrorKind::Offline;
-                            (if e.kind == ErrorKind::Offline { 2 } else { 3 }, badge_for_error(&e))
+                            (if e.kind == ErrorKind::Offline { 3 } else { 4 }, badge_for_error(&e))
                         }
+                        Ok(Outcome::FirstSync) => (2, Badge { state: "first".into(), text: "First sync – confirm".into() }),
                         Ok(Outcome::InUse) => (1, Badge { state: "inUse".into(), text: "In use".into() }),
                         Ok(_) => (0, b.clone()),
                     };
@@ -524,14 +670,14 @@ fn schedule_retry(app: &AppHandle, st: &Shared) {
     std::thread::spawn(move || {
         std::thread::sleep(delay);
         app.state::<Arc<Shared>>().retry_scheduled.store(false, Ordering::SeqCst);
-        run_sync(&app, None);
+        run_sync(&app, None, None);
     });
 }
 
 #[tauri::command]
 async fn resolve(app: AppHandle, app_id: String, stream: StreamRef, choice: Resolution, remote_revision: Option<String>) -> Result<(), String> {
     with_engine(app.clone(), app_id.clone(), move |eng, game| eng.resolve(game, &stream, choice, remote_revision.as_deref()).map(|_| ()).map_err(|e| e.message)).await?;
-    std::thread::spawn(move || run_sync(&app, Some(vec![app_id])));
+    std::thread::spawn(move || run_sync(&app, Some(vec![app_id]), None));
     Ok(())
 }
 
@@ -595,7 +741,7 @@ fn main() {
             std::thread::spawn(move || {
                 h.state::<Arc<Shared>>().inner.lock().unwrap().has_keys = secrets().is_some();
                 load_manifest(&h);
-                run_sync(&h, None); // sync_game also runs crash recovery of interrupted pulls
+                run_sync(&h, None, None); // sync_game_gated also runs crash recovery of interrupted pulls
             });
             Ok(())
         })
@@ -609,6 +755,10 @@ fn main() {
             set_keys,
             test_connection,
             set_app_sync,
+            set_app_launch,
+            browse_save_folder,
+            open_save_folder,
+            app_worlds,
             sync_now,
             resolve,
             older_versions,

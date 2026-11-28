@@ -15,6 +15,21 @@
       "size": 34240871,
       "changelog": "Build 95 (claude/horizon-combined).",
       "icon": "https://raw.githubusercontent.com/Worrcc/Horizon-iOS-worc/ios-95/ios/App/Icons/AppIcon-1024.png"
+    },
+    {
+      "id": "crow-test-app",
+      "name": "Crow Test App",
+      "developer": "Worrcc",
+      "summary": "A tiny test app for trying Crow's install, update and launch flow.",
+      "description": "Exists only to test Crow end to end: install it, play it, bump the version with the CI workflow and update it. It keeps launch and tap counters in Documents/progress.json so you can check that app data survives an update.",
+      "screenshots": [],
+      "version": "1.0.0",
+      "build": 1,
+      "bundleID": "com.worrcc.crowtest",
+      "ipa": "https://github.com/Worrcc/crow-lc/releases/download/testapp/CrowTestApp.ipa",
+      "size": 31148,
+      "changelog": "Test build 1.0.0 (1)",
+      "icon": "https://raw.githubusercontent.com/Worrcc/crow-lc/main/assets/testapp-icon.png"
     }
   ]
 }

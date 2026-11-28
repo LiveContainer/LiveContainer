@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/crow-core", "src-tauri"]
+resolver = "2"
+
+[profile.release]
+strip = true

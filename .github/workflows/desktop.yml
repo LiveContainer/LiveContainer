@@ -1,0 +1,104 @@
+name: desktop
+
+# Crow desktop (Tauri 2) for Linux, Windows and macOS. Builds unsigned bundles and puts them on the
+# rolling release `desktop-latest`. See docs/DESKTOP.md.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux
+            bundles: appimage,deb
+          - os: windows-latest
+            name: windows
+            bundles: nsis
+          - os: macos-latest
+            name: macos
+            bundles: app,dmg
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Test crow-core
+        run: cargo test -p crow-core --locked
+
+      - name: Build bundles
+        run: npx --yes @tauri-apps/cli@2.12.6 build --bundles ${{ matrix.bundles }}
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          b=target/release/bundle
+          case "${{ matrix.name }}" in
+            linux)
+              cp $b/appimage/*.AppImage out/Crow-linux.AppImage
+              cp $b/deb/*.deb out/Crow-linux.deb ;;
+            windows)
+              cp $b/nsis/*-setup.exe out/Crow-windows-setup.exe ;;
+            macos)
+              cp $b/dmg/*.dmg out/Crow-macos.dmg
+              (cd $b/macos && ditto -c -k --keepParent Crow.app "$GITHUB_WORKSPACE/desktop/out/Crow-macos.app.zip") ;;
+          esac
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crow-${{ matrix.name }}
+          path: desktop/out/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish to desktop-latest
+        run: |
+          ls -la dist
+          if gh release view desktop-latest >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/desktop-latest" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh release create desktop-latest --target "$GITHUB_SHA" --prerelease --title "Crow desktop (latest)" \
+              --notes "Unsigned builds of Crow for Linux, Windows and macOS (Apple Silicon). See docs/DESKTOP.md for install steps and the Gatekeeper / SmartScreen warnings."
+          fi
+          gh release upload desktop-latest dist/* --clobber

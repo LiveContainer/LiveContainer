@@ -49,9 +49,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete testapp --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
-          gh release create testapp CrowTestApp.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Crow Test App" --notes "Test build $VERSION ($BUILD). Unsigned." --prerelease
+          # keep the existing release (and its asset URL) alive: upload over it instead of deleting first; retry the flaky 403
+          ok=0
+          for i in 1 2 3; do
+            if gh release view testapp -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload testapp CrowTestApp.ipa -R "$GITHUB_REPOSITORY" --clobber && gh release edit testapp -R "$GITHUB_REPOSITORY" --notes "Test build $VERSION ($BUILD). Unsigned." && ok=1
+            else
+              gh release create testapp CrowTestApp.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Crow Test App" --notes "Test build $VERSION ($BUILD). Unsigned." --prerelease && ok=1
+            fi
+            [ "$ok" = 1 ] && break
+            sleep 15
+          done
+          [ "$ok" = 1 ]
       - name: Update apps.json
         run: |
           git fetch origin main && git checkout -B main origin/main

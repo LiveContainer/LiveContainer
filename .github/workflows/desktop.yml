@@ -98,8 +98,15 @@ jobs:
       - name: Publish to desktop-latest
         run: |
           ls -la dist
-          # recreate the release so the tag always points at this commit (same approach as build.yml)
-          gh release delete desktop-latest --cleanup-tag -y || true
-          gh release create desktop-latest --target "$GITHUB_SHA" --prerelease --title "Crow desktop (latest)" \
-            --notes "Unsigned builds of Crow for Linux, Windows and macOS (Apple Silicon). See docs/DESKTOP.md for install steps and the Gatekeeper / SmartScreen warnings."
-          gh release upload desktop-latest dist/* --clobber
+          # keep the existing release (and its asset URL) alive: upload over it instead of deleting first; retry the flaky 403
+          ok=0
+          for i in 1 2 3; do
+            if gh release view desktop-latest >/dev/null 2>&1; then
+              gh release upload desktop-latest dist/* --clobber && gh release edit desktop-latest --notes "Unsigned builds of Crow for Linux, Windows and macOS (Apple Silicon). See docs/DESKTOP.md for install steps and the Gatekeeper / SmartScreen warnings." && ok=1
+            else
+              gh release create desktop-latest dist/* --target "$GITHUB_SHA" --title "Crow desktop (latest)" --notes "Unsigned builds of Crow for Linux, Windows and macOS (Apple Silicon). See docs/DESKTOP.md for install steps and the Gatekeeper / SmartScreen warnings." --prerelease && ok=1
+            fi
+            [ "$ok" = 1 ] && break
+            sleep 15
+          done
+          [ "$ok" = 1 ]

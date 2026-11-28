@@ -46,9 +46,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete latest --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
-          gh release create latest Crow.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Crow (latest)" --notes "Unsigned build of ${GITHUB_SHA}. Sideload with SideStore." --prerelease
+          # keep the existing release (and its asset URL) alive: upload over it instead of deleting first; retry the flaky 403
+          ok=0
+          for i in 1 2 3; do
+            if gh release view latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload latest Crow.ipa -R "$GITHUB_REPOSITORY" --clobber && gh release edit latest -R "$GITHUB_REPOSITORY" --notes "Unsigned build of ${GITHUB_SHA}. Sideload with SideStore." && ok=1
+            else
+              gh release create latest Crow.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Crow (latest)" --notes "Unsigned build of ${GITHUB_SHA}. Sideload with SideStore." --prerelease && ok=1
+            fi
+            [ "$ok" = 1 ] && break
+            sleep 15
+          done
+          [ "$ok" = 1 ]
       - name: Update SideStore source
         if: github.ref == 'refs/heads/main'
         run: |

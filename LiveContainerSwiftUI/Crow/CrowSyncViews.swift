@@ -23,16 +23,18 @@ struct CrowLaunchCover: View {
         let app = syncing?.app ?? store.launching
         ZStack {
             CrowBackground()
+            CrowMarkView(size: 28).foregroundColor(.crowTextSecondary.opacity(0.35))
+                .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 32)
             VStack(spacing: 16) {
                 CrowIconView(url: app?.icon, name: app?.name ?? "", size: 72)
                     .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
                 if let s = syncing {
-                    Text("Launching \(s.app.name)…").font(.headline).foregroundColor(.crowTextPrimary)
+                    Text("Launching \(s.app.name)…").font(.crowDisplay(20, weight: .semibold, relativeTo: .headline)).foregroundColor(.crowTextPrimary)
                         .multilineTextAlignment(.center)
-                    Text("Syncing saves…").font(.subheadline).foregroundColor(.crowText)
+                    Text("Syncing saves…").font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowText)
                     CrowProgressLine(value: s.total > 0 && s.phase != .applying ? min(1, Double(s.done) / Double(s.total)) : nil, height: 6)
                         .frame(maxWidth: 240)
-                    Text(detail(s)).font(.footnote).foregroundColor(.crowDim).monospacedDigit()
+                    Text(detail(s)).font(.crowMono(12, relativeTo: .footnote)).foregroundColor(.crowDim).monospacedDigit()
                     VStack(spacing: 8) {
                         if s.canSkip {
                             Button("Play without syncing") { sync.playWithoutSyncing() }
@@ -40,8 +42,8 @@ struct CrowLaunchCover: View {
                                 .disabled(s.phase == .applying)
                         }
                         Button("Cancel") { sync.cancelPlay() }
-                            .font(.body.weight(.semibold))
-                            .foregroundColor(.crowBlue)
+                            .font(.crowBody(17, weight: .semibold, relativeTo: .body))
+                            .foregroundColor(.crowTealText)
                             .frame(minWidth: 120, minHeight: 44)
                             .contentShape(Rectangle())
                             .disabled(s.phase == .applying)
@@ -49,12 +51,12 @@ struct CrowLaunchCover: View {
                     .frame(maxWidth: 280)
                     .padding(.top, 8)
                 } else {
-                    Text(launching ?? "Launching \(app?.name ?? "")…").font(.headline).foregroundColor(.crowTextPrimary)
+                    Text(launching ?? "Launching \(app?.name ?? "")…").font(.crowDisplay(20, weight: .semibold, relativeTo: .headline)).foregroundColor(.crowTextPrimary)
                         .multilineTextAlignment(.center)
-                    ProgressView().tint(.crowBlue)
+                    ProgressView().tint(.crowTeal)
                     Button("Hide", action: hide)
-                        .font(.body.weight(.semibold))
-                        .foregroundColor(.crowBlue)
+                        .font(.crowBody(17, weight: .semibold, relativeTo: .body))
+                        .foregroundColor(.crowTealText)
                         .frame(minWidth: 120, minHeight: 44)
                         .contentShape(Rectangle())
                         .padding(.top, 8)

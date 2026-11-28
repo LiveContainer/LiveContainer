@@ -699,12 +699,14 @@ dependencies = [
 name = "crow-desktop"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "crow-core",
  "keyring",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "uuid",
 ]
 
 [[package]]

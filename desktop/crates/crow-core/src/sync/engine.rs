@@ -195,7 +195,7 @@ impl Game<'_> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct StreamRef {
     pub key: String,
     /// Folder name if known locally (split folders).

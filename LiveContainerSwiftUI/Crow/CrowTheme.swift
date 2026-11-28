@@ -10,8 +10,8 @@ extension Color {
     /// Page background runs from crowBG (top) to crowBGBottom.
     static let crowBG = Color(crowHex: 0x1B2838)
     static let crowBGBottom = Color(crowHex: 0x101822)
-    static let crowCard = Color(crowHex: 0x1E2C3D)
-    static let crowCardEdge = Color(crowHex: 0x2A3A4C)
+    static let crowCard = Color(crowHex: 0x223246)
+    static let crowCardEdge = Color(crowHex: 0x2E4157)
     /// Download bar and other docked surfaces.
     static let crowPanel = Color(crowHex: 0x162535)
     /// Empty part of progress tracks.
@@ -19,9 +19,11 @@ extension Color {
     static let crowBlue = Color(crowHex: 0x1A9FFF)
     static let crowText = Color(crowHex: 0xC7D5E0)
     static let crowDim = Color(crowHex: 0x8F98A0)
-    /// Play / Installed: fresh emerald, gradient crowGreen -> crowGreenDark (leading to trailing).
-    static let crowGreen = Color(crowHex: 0x4CC38A)
-    static let crowGreenDark = Color(crowHex: 0x2E9A6B)
+    /// Play / Installed: saturated emerald (not Steam's yellow-green), gradient crowGreen -> crowGreenDark top to bottom.
+    static let crowGreen = Color(crowHex: 0x3FBF6A)
+    static let crowGreenDark = Color(crowHex: 0x1F8F47)
+    /// Green text on an 18% green fill (pills): 4.7:1 on a card, crowGreen alone is 4.0:1.
+    static let crowGreenText = Color(crowHex: 0x5AD283)
     /// Hairlines inside cards.
     static let crowLine = Color(crowHex: 0x304052)
 }
@@ -49,13 +51,12 @@ struct CrowButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let c = colors
-        // play runs leading to trailing; the others are a subtle top-down sheen
-        let gradient = kind == .play
-            ? LinearGradient(colors: [c.top, c.bottom], startPoint: .leading, endPoint: .trailing)
-            : LinearGradient(colors: [c.top, c.bottom], startPoint: .top, endPoint: .bottom)
+        let gradient = LinearGradient(colors: [c.top, c.bottom], startPoint: .top, endPoint: .bottom)
+        // white on the green needs a 1pt drop shadow to stay legible
+        let label = configuration.label.shadow(color: kind == .play ? .black.opacity(0.25) : .clear, radius: 0, y: 1)
         return Group {
             if compact {
-                configuration.label
+                label
                     .font(.subheadline.weight(.bold))
                     .lineLimit(1)
                     .padding(.horizontal, 16)
@@ -65,10 +66,10 @@ struct CrowButton: ButtonStyle {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             } else {
-                configuration.label
-                    .font(.headline)
+                label
+                    .font(.system(size: 17, weight: .semibold))
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(gradient)
                     .clipShape(RoundedRectangle(cornerRadius: crowRadius, style: .continuous))
             }
@@ -102,10 +103,10 @@ struct CrowSectionHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.bold()).foregroundColor(.white)
+            Text(title).font(.system(size: 19, weight: .bold)).foregroundColor(.white)
             Spacer()
             if let count {
-                Text("\(count)").font(.caption.weight(.medium)).foregroundColor(.crowDim)
+                Text("\(count)").font(.system(size: 13, weight: .medium)).foregroundColor(.crowDim)
             }
         }
     }
@@ -150,20 +151,28 @@ struct CrowProgressLine: View {
     }
 }
 
-/// Hero stand-in when the manifest has none: gradient hued from the app name.
-struct CrowHeroPlaceholder: View {
+/// Hero stand-in when the manifest has none: the first screenshot, else the icon, blurred over crowBG.
+struct CrowHeroBackdrop: View {
     let app: CrowAppEntry
 
-    private var hue: Double {
-        // djb2: String.hashValue changes every launch
-        let hash = app.name.utf8.reduce(UInt32(5381)) { ($0 &* 33) &+ UInt32($1) }
-        return Double(hash % 360) / 360
-    }
-
     var body: some View {
-        LinearGradient(colors: [Color(hue: hue, saturation: 0.45, brightness: 0.55),
-                                Color(hue: hue, saturation: 0.55, brightness: 0.22)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
+        ZStack {
+            Color.crowBG
+            if let shot = app.screenshots?.first {
+                AsyncImage(url: shot) { image in
+                    image.resizable().scaledToFill()
+                        .blur(radius: 24, opaque: true)
+                        .saturation(1.2)
+                        .opacity(0.7)
+                } placeholder: { Color.clear }
+            } else if let icon = app.icon {
+                AsyncImage(url: icon) { image in
+                    image.resizable().scaledToFill()
+                        .blur(radius: 40, opaque: true)
+                        .opacity(0.5)
+                } placeholder: { Color.clear }
+            }
+        }
     }
 }
 
@@ -196,13 +205,14 @@ struct CrowBackground: View {
 }
 
 extension View {
-    /// Card surface: 14pt continuous corners, thin edge, 16pt padding.
+    /// Card surface: 14pt continuous corners, 1pt edge, soft drop shadow, 16pt padding.
     func crowCard(padding: CGFloat = 16) -> some View {
         self
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: crowCardRadius, style: .continuous).fill(Color.crowCard))
-            .overlay(RoundedRectangle(cornerRadius: crowCardRadius, style: .continuous).stroke(Color.crowCardEdge, lineWidth: 0.6))
+            .background(RoundedRectangle(cornerRadius: crowCardRadius, style: .continuous).fill(Color.crowCard)
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 4))
+            .overlay(RoundedRectangle(cornerRadius: crowCardRadius, style: .continuous).strokeBorder(Color.crowCardEdge, lineWidth: 1))
     }
 
     /// Gradient page background behind lists; `transparentBar` lets a hero run under the nav bar (iOS 16+).

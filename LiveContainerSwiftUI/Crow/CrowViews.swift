@@ -11,7 +11,7 @@ private func crowStatusPill(_ app: CrowAppEntry, _ store: CrowStore) -> CrowPill
     }
     switch status {
     case .update: return CrowPill(text: "Update", color: .crowBlue)
-    case .installed: return CrowPill(text: "Installed", color: .crowGreen)
+    case .installed: return CrowPill(text: "Installed", color: .crowGreenText)
     case .notInstalled: return CrowPill(text: "Not installed", color: Color(crowHex: 0xB0BAC4))
     }
 }
@@ -105,7 +105,8 @@ struct CrowLibraryView: View {
         let apps = store.apps.filter { store.status($0) == status }
         if !apps.isEmpty {
             CrowSectionHeader(title: title, count: apps.count)
-                .crowRow(top: 20, bottom: 10)
+                // 12pt card gap + 8 = 20pt between sections
+                .crowRow(top: 8, bottom: 10)
             ForEach(apps) { app in
                 CrowAppCard(app: app, store: store)
                     // hidden link: whole card opens the page, no chevron, card button still taps on its own
@@ -136,13 +137,13 @@ private struct CrowAppCard: View {
                 CrowIconView(url: app.icon, name: app.name, size: 64)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(app.name).font(.headline).foregroundColor(.white).lineLimit(1)
-                    Text(app.summary).font(.footnote).foregroundColor(.crowDim).lineLimit(2)
+                    Text(app.summary).font(.system(size: 13)).foregroundColor(.crowDim).lineLimit(1)
                     crowStatusPill(app, store).padding(.top, 2)
                 }
                 Spacer(minLength: 0)
             }
             HStack(spacing: 8) {
-                Text(versionLine).font(.caption).foregroundColor(.crowDim).lineLimit(1)
+                Text(versionLine).font(.system(size: 13)).foregroundColor(.crowDim).lineLimit(1)
                 Spacer(minLength: 8)
                 button
             }
@@ -182,26 +183,32 @@ struct CrowAppPage: View {
     @ObservedObject var store: CrowStore
     @EnvironmentObject private var sharedModel: SharedModel
     @EnvironmentObject private var downloadHelper: DownloadHelper
+    @State private var expanded = false
 
-    private let heroHeight: CGFloat = 230
-    private let iconSize: CGFloat = 76
+    private let heroHeight: CGFloat = 260
+    private let iconSize: CGFloat = 72
+
+    /// Crow installs of this app, newest first (history has no app id, so match by name).
+    private var records: [CrowDownloadRecord] { store.history.filter { $0.name == app.name } }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 hero
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 20) {
                     HStack(alignment: .bottom, spacing: 14) {
                         CrowIconView(url: app.icon, name: app.name, size: iconSize)
-                            .overlay(RoundedRectangle(cornerRadius: iconSize * 0.22, style: .continuous)
-                                .stroke(Color(crowHex: 0x304456), lineWidth: 2))
+                            .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(app.name).font(.title2.bold()).foregroundColor(.white).lineLimit(2)
+                            Text(app.name).font(.system(size: 24, weight: .bold)).foregroundColor(.white).lineLimit(2)
                             HStack(spacing: 8) {
                                 if let developer = app.developer {
-                                    Text(developer).font(.subheadline).foregroundColor(.crowBlue).lineLimit(1)
+                                    Text(developer).font(.subheadline).foregroundColor(.crowDim).lineLimit(1)
                                 }
-                                crowStatusPill(app, store)
+                                // Play already says it's installed
+                                if store.active?.id == app.id || store.status(app) != .installed {
+                                    crowStatusPill(app, store)
+                                }
                             }
                         }
                         .padding(.bottom, 4)
@@ -213,25 +220,36 @@ struct CrowAppPage: View {
 
                     infoCard
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(app.summary).font(.title3.bold()).foregroundColor(.white)
-                        Text(app.description).font(.subheadline).foregroundColor(.crowText)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(app.summary).font(.system(size: 17, weight: .semibold)).foregroundColor(.crowText).lineLimit(2)
+                        Text(app.description).font(.system(size: 15)).foregroundColor(.crowDim)
+                            .lineSpacing(3)
+                            .lineLimit(expanded ? nil : 4)
+                        // shortcut: guesses truncation from length, measure the text if short ones show a stray More
+                        if !expanded && app.description.count > 160 {
+                            Button("More") { expanded = true }
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.crowBlue)
+                        }
                     }
 
                     if let changelog = app.changelog {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text("What's new").font(.headline).foregroundColor(.white)
+                                Text("What's new").font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
                                 Spacer()
-                                Text(app.version).font(.caption).foregroundColor(.crowDim)
+                                if let date = records.first?.date {
+                                    Text(date.formatted(date: .abbreviated, time: .omitted))
+                                        .font(.system(size: 13)).foregroundColor(.crowDim)
+                                }
                             }
-                            Text(changelog).font(.subheadline).foregroundColor(.crowText)
+                            Text(changelog).font(.system(size: 15)).foregroundColor(.crowText)
                         }
                         .crowCard()
                     }
 
                     if let shots = app.screenshots, !shots.isEmpty {
-                        CrowSectionHeader(title: "Screenshots", count: shots.count)
+                        CrowSectionHeader(title: "Screenshots", count: shots.count).padding(.top, 8)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(shots, id: \.self) { url in
@@ -248,10 +266,32 @@ struct CrowAppPage: View {
                         }
                         .padding(.horizontal, -16)
                     }
+
+                    if !records.isEmpty {
+                        CrowSectionHeader(title: "Version history").padding(.top, 8)
+                        VStack(spacing: 0) {
+                            let recent = Array(records.prefix(3))
+                            ForEach(Array(recent.enumerated()), id: \.element.id) { index, record in
+                                HStack {
+                                    Text(record.version).fontWeight(.medium).foregroundColor(.crowText)
+                                    Spacer()
+                                    Text(record.date.formatted(.dateTime.month(.abbreviated).day())).foregroundColor(.crowDim)
+                                }
+                                .font(.system(size: 15))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                if index < recent.count - 1 {
+                                    CrowHairline().padding(.horizontal, 16)
+                                }
+                            }
+                        }
+                        .crowCard(padding: 0)
+                    }
                 }
                 .padding(.horizontal, 16)
             }
-            .padding(.bottom, 24)
+            // clear the (floating) tab bar by more than 24pt
+            .padding(.bottom, 32)
         }
         .ignoresSafeArea(edges: .top)
         .crowChrome(transparentBar: true)
@@ -260,7 +300,7 @@ struct CrowAppPage: View {
         .navigationBarHidden(false)
     }
 
-    /// Hero art (or a gradient) fading into the page; runs under the status bar.
+    /// Hero art (or a blurred screenshot / icon) fading into the page; runs under the status bar.
     private var hero: some View {
         Color.crowBG
             .frame(height: heroHeight)
@@ -269,25 +309,38 @@ struct CrowAppPage: View {
                     AsyncImage(url: hero) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        CrowHeroPlaceholder(app: app)
+                        CrowHeroBackdrop(app: app)
                     }
                 } else {
-                    CrowHeroPlaceholder(app: app)
+                    CrowHeroBackdrop(app: app)
                 }
             })
-            .overlay(LinearGradient(colors: [.clear, .crowBG], startPoint: UnitPoint(x: 0.5, y: 0.45), endPoint: .bottom))
+            .overlay(LinearGradient(colors: [.clear, .crowBG], startPoint: UnitPoint(x: 0.5, y: 0.6), endPoint: .bottom))
             .clipped()
     }
 
+    private var infoRows: [(String, String)] {
+        var rows = [("Version", app.version)]
+        if let lc = store.lcApp(app) {
+            let installed = installedVersion(lc) ?? store.installedBuild(app).map { "build \($0)" } ?? "Unknown"
+            if installed != app.version { rows.append(("Installed", "\(installed) → \(app.version)")) }
+        }
+        if let size = app.size { rows.append(("Size", crowBytes(size))) }
+        let manifest = UserDefaults.standard.string(forKey: CrowDefaults.manifestKey) ?? CrowDefaults.manifestURL
+        if let host = URL(string: manifest.trimmingCharacters(in: .whitespacesAndNewlines))?.host {
+            rows.append(("Source", host))
+        }
+        if let date = records.first?.date {
+            rows.append(("Updated", date.formatted(date: .abbreviated, time: .omitted)))
+        }
+        return rows
+    }
+
     private var infoCard: some View {
-        VStack(spacing: 0) {
-            info("Version", app.version, last: store.lcApp(app) == nil && app.size == nil)
-            if let lc = store.lcApp(app) {
-                info("Installed", installedVersion(lc) ?? store.installedBuild(app).map { "build \($0)" } ?? "Unknown",
-                     last: app.size == nil)
-            }
-            if let size = app.size {
-                info("Size", crowBytes(size), last: true)
+        let rows = infoRows
+        return VStack(spacing: 0) {
+            ForEach(rows.indices, id: \.self) { i in
+                info(rows[i].0, rows[i].1, last: i == rows.count - 1)
             }
         }
         .crowCard(padding: 0)
@@ -339,11 +392,11 @@ struct CrowAppPage: View {
             HStack {
                 Text(label).foregroundColor(.crowDim)
                 Spacer()
-                Text(value).fontWeight(.medium).foregroundColor(.crowText)
+                Text(value).fontWeight(.medium).foregroundColor(.crowText).lineLimit(1)
             }
-            .font(.subheadline)
+            .font(.system(size: 15))
             .padding(.horizontal, 16)
-            .padding(.vertical, 11)
+            .padding(.vertical, 10)
             if !last {
                 CrowHairline().padding(.horizontal, 16)
             }
@@ -535,51 +588,74 @@ struct CrowSettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     CrowSectionHeader(title: "Manifest URL").padding(.top, 8)
-                    VStack(alignment: .leading, spacing: 12) {
-                        TextField("https://…/apps.json", text: $manifestURL)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .disableAutocorrection(true)
-                            .foregroundColor(.crowText)
-                            .padding(.horizontal, 12)
+                    TextField("https://…/apps.json", text: $manifestURL)
+                        .font(.system(size: 15))
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .foregroundColor(.crowText)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(RoundedRectangle(cornerRadius: crowRadius, style: .continuous).fill(Color.crowTrack))
+                    HStack(spacing: 16) {
+                        Button("Reload") { Task { await store.refresh() } }
+                            .buttonStyle(CrowButton(kind: .install, compact: true))
+                        Button("Use default") { manifestURL = CrowDefaults.manifestURL }
+                            .font(.system(size: 15))
+                            .foregroundColor(.crowBlue)
                             .frame(minHeight: 44)
-                            .background(RoundedRectangle(cornerRadius: crowRadius, style: .continuous).fill(Color.crowTrack))
-                        HStack(spacing: 8) {
-                            Button("Reload") { Task { await store.refresh() } }
-                                .buttonStyle(CrowButton(kind: .install))
-                            Button("Use default") { manifestURL = CrowDefaults.manifestURL }
-                                .buttonStyle(CrowButton(kind: .plain))
-                        }
+                        Spacer()
                     }
-                    .crowCard()
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Loaded \(store.apps.count) app(s) from \(store.source).")
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "checkmark.circle").foregroundColor(.crowGreen)
+                            Text("Loaded \(store.apps.count) app(s) from \(store.source).")
+                        }
                         if let error = store.lastError {
-                            Text(error).foregroundColor(.orange)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Image(systemName: "xmark.circle")
+                                Text(error)
+                            }
+                            .foregroundColor(.orange)
                         }
                     }
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundColor(.crowDim)
-                    .padding(.horizontal, 4)
 
-                    CrowSectionHeader(title: "About").padding(.top, 16)
                     Text("Crow is a fork of LiveContainer (AGPL-3.0). The Apps, Sources, Tweaks and Settings tabs are LiveContainer's own.")
-                        .font(.footnote)
+                        .font(.caption)
                         .foregroundColor(.crowDim)
-                        .crowCard()
+                        .padding(.top, 28)
                 }
                 .padding(16)
             }
             .crowChrome()
             .navigationTitle("Crow Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { presentationMode.wrappedValue.dismiss() }
-                }
-            }
+            .crowDoneButton { presentationMode.wrappedValue.dismiss() }
         }
         .navigationViewStyle(.stack)
         .tint(.crowBlue)
+    }
+}
+
+private extension View {
+    /// Plain-text Done; iOS 26 would otherwise wrap it in a glass capsule.
+    @ViewBuilder
+    func crowDoneButton(_ done: @escaping () -> Void) -> some View {
+        if #available(iOS 26.0, *) {
+            toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: done).fontWeight(.semibold)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        } else {
+            toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: done).font(.body.weight(.semibold))
+                }
+            }
+        }
     }
 }

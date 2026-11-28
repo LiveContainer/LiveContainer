@@ -221,4 +221,5 @@ public struct StreamRef: Equatable, Hashable {
     public let key: String
     /// Folder name for split "folders" (the world), "main" for split "none".
     public let folder: String
+    public init(key: String, folder: String) { self.key = key; self.folder = folder }
 }

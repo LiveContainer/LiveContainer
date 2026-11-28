@@ -92,7 +92,7 @@ final class CrowStore: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] apps, hidden in self?.checkPending(apps + hidden) }
         byteWatcher = downloader.$downloadedSize.combineLatest(downloader.$totalSize)
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main) // RunLoop.main pauses while a scroll view is dragged
             .sink { [weak self] bytes, expected in self?.sample(bytes, expected) }
     }
 

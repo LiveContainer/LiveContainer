@@ -177,8 +177,12 @@ final class CrowStore: ObservableObject {
         pending = (app.bundleID, app.build, Date(), file)
         model.crowAutoReplaceBundleID = replace ? app.bundleID : nil
         // tab first: LCAppListView only takes deep links while the Apps tab is selected
+        model.crowLaunching = "Installing \(app.name)…"
         model.selectedTab = .apps
         model.deepLink = file
+        // failsafe if LC refuses the install; the overlay also has a Hide button
+        let m = model
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { m.crowLaunching = nil }
     }
 
     /// LC's own launch path (Face ID for locked apps, JIT, multitask), via the Apps tab.
@@ -192,7 +196,7 @@ final class CrowStore: ObservableObject {
         c.host = "livecontainer-launch"
         c.queryItems = [URLQueryItem(name: "bundle-name", value: folder)]
         guard let url = c.url else { return }
-        model.crowLaunching = app.name
+        model.crowLaunching = "Launching \(app.name)…"
         model.selectedTab = .apps
         model.deepLink = url
         // LC replaces this process when the guest starts; this only matters if the launch is cancelled or fails
@@ -208,6 +212,8 @@ final class CrowStore: ObservableObject {
         }
         guard landed else { return }
         recorded[p.bundleID] = p.build
+        model.crowLaunching = nil
+        model.selectedTab = .crow // install done: back to the Library instead of LC's Apps list
         UserDefaults.standard.set(recorded, forKey: CrowDefaults.installedKey)
         try? FileManager.default.removeItem(at: p.file)
         pending = nil

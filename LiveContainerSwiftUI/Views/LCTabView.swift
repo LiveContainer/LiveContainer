@@ -55,12 +55,14 @@ struct LCTabView: View {
                 .tag(LCTabIdentifier.settings)
         }
         .overlay {
-            if let name = sharedModel.crowLaunching {
+            if let text = sharedModel.crowLaunching {
                 ZStack {
                     Color.crowBG.ignoresSafeArea()
                     VStack(spacing: 12) {
                         ProgressView().tint(.crowBlue)
-                        Text("Launching \(name)…").foregroundColor(.crowText)
+                        Text(text).foregroundColor(.crowText)
+                        Button("Hide") { sharedModel.crowLaunching = nil }
+                            .font(.footnote).foregroundColor(.crowDim).padding(.top, 24)
                     }
                 }
             }

@@ -23,12 +23,12 @@
       "summary": "A tiny test app for trying Crow's install, update and launch flow.",
       "description": "Exists only to test Crow end to end: install it, play it, bump the version with the CI workflow and update it. It keeps launch and tap counters in Documents/progress.json so you can check that app data survives an update.",
       "screenshots": [],
-      "version": "1.0.0",
-      "build": 1,
+      "version": "1.0.1",
+      "build": 2,
       "bundleID": "com.worrcc.crowtest",
       "ipa": "https://github.com/Worrcc/crow-lc/releases/download/testapp/CrowTestApp.ipa",
       "size": 31148,
-      "changelog": "Test build 1.0.0 (1)",
+      "changelog": "Test build 1.0.1 (2)",
       "icon": "https://raw.githubusercontent.com/Worrcc/crow-lc/main/assets/testapp-icon.png"
     }
   ]

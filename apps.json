@@ -14,7 +14,28 @@
       "ipa": "https://github.com/Worrcc/Horizon-iOS-worc/releases/download/ios-95/Horizon.ipa",
       "size": 34240871,
       "changelog": "Build 95 (claude/horizon-combined).",
-      "icon": "https://raw.githubusercontent.com/Worrcc/Horizon-iOS-worc/ios-95/ios/App/Icons/AppIcon-1024.png"
+      "icon": "https://raw.githubusercontent.com/Worrcc/Horizon-iOS-worc/ios-95/ios/App/Icons/AppIcon-1024.png",
+      "saves": {
+        "id": "worlds",
+        "split": "folders",
+        "lock": "session.lock",
+        "include": [
+          "**"
+        ],
+        "exclude": [
+          "session.lock",
+          "**/*_new",
+          "**/.DS_Store",
+          "**/._*",
+          "**/Thumbs.db"
+        ],
+        "paths": {
+          "ios": "Documents/saves",
+          "linux": "{data}/horizon/saves",
+          "windows": "{data}/horizon/saves",
+          "macos": "{data}/horizon/saves"
+        }
+      }
     },
     {
       "id": "crow-test-app",
@@ -29,7 +50,21 @@
       "ipa": "https://github.com/Worrcc/crow-lc/releases/download/testapp/CrowTestApp.ipa",
       "size": 31148,
       "changelog": "Test build 1.0.1 (2)",
-      "icon": "https://raw.githubusercontent.com/Worrcc/crow-lc/main/assets/testapp-icon.png"
+      "icon": "https://raw.githubusercontent.com/Worrcc/crow-lc/main/assets/testapp-icon.png",
+      "saves": {
+        "id": "progress",
+        "split": "none",
+        "include": [
+          "progress.json"
+        ],
+        "exclude": [],
+        "paths": {
+          "ios": "Documents",
+          "linux": "{home}/crow-test-saves",
+          "windows": "{home}/crow-test-saves",
+          "macos": "{home}/crow-test-saves"
+        }
+      }
     }
   ]
 }

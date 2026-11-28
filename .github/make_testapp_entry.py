@@ -20,7 +20,7 @@ data = json.load(open("apps.json"))
 apps = data["apps"]
 for i, a in enumerate(apps):
     if a.get("id") == entry["id"]:
-        apps[i] = entry
+        apps[i] = {**{k: v for k, v in a.items() if k not in entry}, **entry}  # keep saves/desktop
         break
 else:
     apps.append(entry)

@@ -23,30 +23,26 @@ LC's own Sources tab works the same way: it switches `selectedTab` to `.apps` an
 
 ## How Crow hooks in
 
-The hook is an in-process message through `SharedModel`; LC's `View` methods are never called directly.
-`installIpaFile` and the rest depend on `@State`, `@StateObject` alerts and environment objects of the
-`LCAppListView` instance, and those alerts only show while that tab is on screen.
+Install goes through `lcInstallIpa(...)` (top of `LCAppListView.swift`): the body of LC's old
+`installIpaFile`, moved out of the view. LC's `installIpaFile(_:)` is now a thin wrapper that passes its
+progress bar, its "replace / install as new" alert (the `choose` closure) and itself as delegate; Crow calls
+the same function directly, so installs run in the background and the Apps tab is never shown.
+`sharedModel.ipaInstallRunning` allows one install at a time (every install extracts into `tmp/Payload`).
 
 1. **Install / Update**
-   1. Crow checks that it may install: no download already running, and `multiLCStatus != 2` (a secondary LC
-      refuses installs).
-   2. Crow downloads the manifest's `ipa` URL with LC's shared `DownloadHelper` to
-      `tmp/Crow-<id>.ipa`. The Library page shows the percentage, LC's overlay shows the progress bar and
-      **Cancel**, and Crow reports HTTP errors and cancels itself.
-   3. Crow stores a pending record `{id, bundleID, build, startDate}`. For **Update** it also sets
-      `sharedModel.crowAutoReplaceBundleID = bundleID`.
-   4. Crow sets `sharedModel.selectedTab = .apps`, then `sharedModel.deepLink = file://…/Crow-<id>.ipa`, in that
-      order, because the deep-link guard checks the tab. From there it is LC's normal install: progress bar,
-      signing, error alerts.
-   5. **Only change to LC's install code** (`installIpaFile`, about 6 lines): when
-      `crowAutoReplaceBundleID` equals the new bundle id and an app with that id exists, LC skips the
-      "replace / install as new" alert and takes the first *replace* option. The flag is read and cleared at
-      the top of `installIpaFile`, so it applies to one install only. Without it, LC's alert offers "install as
-      new", which would create a `<bundleID>_<timestamp>.app` duplicate with a separate container.
-   6. Crow watches `sharedModel.apps`. When a model with the pending bundle id appears with
-      `installationDate >= startDate`, Crow records the build, deletes the temporary IPA and switches back to
-      the Library tab. If LC refuses, the user cancels, or signing fails, no such model appears: LC's own
-      error alert stays on screen and Crow records nothing.
+   1. Crow checks that it may install: no Crow download running, `multiLCStatus != 2`, and no LC install or
+      LC download running (otherwise it says so in an alert).
+   2. Crow downloads the manifest's `ipa` URL with its own `DownloadHelper` to `tmp/Crow-<id>.ipa`; the
+      download bar shows progress and Cancel.
+   3. Crow stores a pending record and calls `lcInstallIpa`; the bar shows "Authenticating…". Its `choose`
+      never asks: it replaces the existing copy of the bundle id (also a locked hidden one), else installs
+      into a new folder.
+   4. Errors (bad IPA, failed Face ID unlock, busy) come back as thrown errors and show as a Crow alert;
+      a signing warning shows as an alert too (the app is installed, as in LC). A 3-minute watchdog clears
+      the bar if LC never returns.
+   5. Crow watches `sharedModel.apps`. When a model with the pending bundle id appears with
+      `installationDate >= startDate`, Crow records the build, adds a history entry and deletes the IPA. If
+      it has not appeared 5 s after `lcInstallIpa` returned, the manifest's `bundleID` is wrong: Crow says so.
 2. **Play**: `selectedTab = .apps`, then
    `deepLink = livecontainer://livecontainer-launch?bundle-name=<relativeBundlePath of the matched model>`.
    Crow uses the real folder name, not `bundleID + ".app"`.

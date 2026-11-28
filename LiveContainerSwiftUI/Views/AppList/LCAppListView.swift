@@ -36,6 +36,173 @@ struct AppReplaceOption : Hashable {
     var appToReplace: LCAppModel?
 }
 
+enum LCIpaInstallOutcome {
+    /// signWarning: signing reported an error; the app is installed anyway (unsigned if signing failed)
+    case installed(signWarning: String?)
+    /// replace question dismissed or hidden-app unlock declined
+    case cancelled
+}
+
+private func lcDecompress(_ path: String, _ destination: String, _ progress: Progress) async -> Int32 {
+    extract(path, destination, progress)
+}
+
+/// LC's IPA install, outside the Apps list view so Crow can install in the background.
+/// `choose` picks the folder when the bundle id is already installed (LC asks the user, Crow replaces).
+@MainActor
+func lcInstallIpa(_ url: URL, sharedModel: SharedModel, progress installProgress: Progress, delegate: LCAppModelDelegate?,
+                  choose: ([AppReplaceOption]) async -> AppReplaceOption?) async throws -> LCIpaInstallOutcome {
+    guard !sharedModel.ipaInstallRunning else {
+        throw "Another app is being installed. Try again when it has finished."
+    }
+    sharedModel.ipaInstallRunning = true
+    defer { sharedModel.ipaInstallRunning = false }
+    let fm = FileManager()
+
+    let decompressProgress = Progress.discreteProgress(totalUnitCount: 100)
+    installProgress.addChild(decompressProgress, withPendingUnitCount: 80)
+    let payloadPath = fm.temporaryDirectory.appendingPathComponent("Payload")
+    if fm.fileExists(atPath: payloadPath.path) {
+        try fm.removeItem(at: payloadPath)
+    }
+
+    // decompress
+    guard await lcDecompress(url.path, fm.temporaryDirectory.path, decompressProgress) == 0 else {
+        throw "lc.appList.urlFileIsNotIpaError".loc
+    }
+
+    let payloadContents = try fm.contentsOfDirectory(atPath: payloadPath.path)
+    var appBundleName : String? = nil
+    for fileName in payloadContents {
+        if fileName.hasSuffix(".app") {
+            appBundleName = fileName
+            break
+        }
+    }
+    guard let appBundleName = appBundleName else {
+        throw "lc.appList.bundleNotFondError".loc
+    }
+
+    let appFolderPath = payloadPath.appendingPathComponent(appBundleName)
+
+    guard let newAppInfo = LCAppInfo(bundlePath: appFolderPath.path) else {
+        throw "lc.appList.infoPlistCannotReadError".loc
+    }
+
+    var appRelativePath = "\(newAppInfo.bundleIdentifier()!.sanitizeNonACSII()).app"
+    var outputFolder = LCPath.bundlePath.appendingPathComponent(appRelativePath)
+    var appToReplace : LCAppModel? = nil
+    // Folder exist! show alert for user to choose which bundle to replace
+    var sameBundleIdApp = sharedModel.apps.filter { app in
+        return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
+    }
+    if sameBundleIdApp.count == 0 {
+        sameBundleIdApp = sharedModel.hiddenApps.filter { app in
+            return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
+        }
+
+        // we found a hidden app, we need to authenticate before proceeding
+        if sameBundleIdApp.count > 0 && !sharedModel.isHiddenAppUnlocked {
+            if !(try await LCUtils.authenticateUser()) {
+                return .cancelled
+            }
+        }
+
+    }
+
+    if fm.fileExists(atPath: outputFolder.path) || sameBundleIdApp.count > 0 {
+        appRelativePath = "\(newAppInfo.bundleIdentifier()!)_\(Int(CFAbsoluteTimeGetCurrent())).app"
+
+        var installOptions = [AppReplaceOption(isReplace: false, nameOfFolderToInstall: appRelativePath)]
+
+        for app in sameBundleIdApp {
+            installOptions.append(AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app))
+        }
+
+        guard let installOptionChosen = await choose(installOptions) else {
+            // user cancelled
+            try fm.removeItem(at: payloadPath)
+            return .cancelled
+        }
+
+        if let appToReplace = installOptionChosen.appToReplace, appToReplace.uiIsShared {
+            outputFolder = LCPath.lcGroupBundlePath.appendingPathComponent(installOptionChosen.nameOfFolderToInstall)
+        } else {
+            outputFolder = LCPath.bundlePath.appendingPathComponent(installOptionChosen.nameOfFolderToInstall)
+        }
+        appRelativePath = installOptionChosen.nameOfFolderToInstall
+        appToReplace = installOptionChosen.appToReplace
+        if installOptionChosen.isReplace {
+            try fm.removeItem(at: outputFolder)
+        }
+    }
+    // Move it!
+    try fm.moveItem(at: appFolderPath, to: outputFolder)
+    let finalNewApp = LCAppInfo(bundlePath: outputFolder.path)
+    finalNewApp?.relativeBundlePath = appRelativePath
+
+    guard let finalNewApp else {
+        throw "lc.appList.appInfoInitError".loc
+    }
+
+    // patch and sign it
+    var signError : String? = nil
+    var signSuccess = false
+    await withUnsafeContinuation({ c in
+        if appToReplace?.uiDontSign ?? false || LCUtils.appGroupUserDefault.bool(forKey: "LCDontSignApp") {
+            finalNewApp.dontSign = true
+        }
+        finalNewApp.patchExecAndSignIfNeed(completionHandler: { success, error in
+            signError = error
+            signSuccess = success
+            c.resume()
+        }, progressHandler: { signProgress in
+            installProgress.addChild(signProgress!, withPendingUnitCount: 20)
+        }, forceSign: false)
+    })
+
+    // we leave it unsigned even if signing failed
+    var signWarning : String? = nil
+    if let signError {
+        signWarning = signSuccess ? "\("lc.appList.signSuccessWithError".loc)\n\n\(signError)" : signError.loc
+    }
+
+    if let appToReplace {
+        LCAppModel.copy(fromApp: appToReplace, toAppInfo: finalNewApp)
+    } else {
+        // enable SDK version spoof by defalut
+        finalNewApp.spoofSDKVersion = true
+    }
+    finalNewApp.installationDate = Date.now
+
+    // Crow passes no delegate: borrow the Apps list's (nil until that list first appears, which then sets all)
+    let appDelegate = delegate ?? appToReplace?.delegate ?? (sharedModel.apps + sharedModel.hiddenApps).first(where: { $0.delegate != nil })?.delegate
+    DispatchQueue.main.async {
+        if let appToReplace {
+            let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: appDelegate)
+
+            if appToReplace.uiIsHidden {
+                sharedModel.hiddenApps.removeAll { $0 == appToReplace }
+                sharedModel.hiddenApps.append(newAppModel)
+            } else {
+                sharedModel.apps.removeAll { $0 == appToReplace }
+                sharedModel.apps.append(newAppModel)
+            }
+
+        } else {
+            let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: appDelegate)
+            sharedModel.apps.append(newAppModel)
+
+            // add url schemes
+            if let urlSchemes = finalNewApp.urlSchemes(), urlSchemes.count > 0 {
+                UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes")
+                    .addObjects(from: urlSchemes as! [Any])
+            }
+        }
+    }
+    return .installed(signWarning: signWarning)
+}
+
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State var didAppear = false
     // ipa choosing stuff
@@ -583,15 +750,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
     
-    nonisolated func decompress(_ path: String, _ destination: String ,_ progress: Progress) async -> Int32 {
-        extract(path, destination, progress)
-    }
-    
     func installIpaFile(_ url:URL) async throws {
-        let fm = FileManager()
-        let crowAutoReplaceBundleID = sharedModel.crowAutoReplaceBundleID
-        sharedModel.crowAutoReplaceBundleID = nil
-        
         let installProgress = Progress.discreteProgress(totalUnitCount: 100)
         self.installProgressPercentage = 0.0
         self.installObserver = installProgress.observe(\.fractionCompleted) { p, v in
@@ -599,170 +758,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 self.installProgressPercentage = Float(p.fractionCompleted)
             }
         }
-        let decompressProgress = Progress.discreteProgress(totalUnitCount: 100)
-        installProgress.addChild(decompressProgress, withPendingUnitCount: 80)
-        let payloadPath = fm.temporaryDirectory.appendingPathComponent("Payload")
-        if fm.fileExists(atPath: payloadPath.path) {
-            try fm.removeItem(at: payloadPath)
+        let outcome = try await lcInstallIpa(url, sharedModel: sharedModel, progress: installProgress, delegate: self) { options in
+            self.installOptions = options
+            return await installReplaceAlert.open()
         }
-        
-        // decompress
-        guard await decompress(url.path, fm.temporaryDirectory.path, decompressProgress) == 0 else {
-            throw "lc.appList.urlFileIsNotIpaError".loc
-        }
-
-        let payloadContents = try fm.contentsOfDirectory(atPath: payloadPath.path)
-        var appBundleName : String? = nil
-        for fileName in payloadContents {
-            if fileName.hasSuffix(".app") {
-                appBundleName = fileName
-                break
-            }
-        }
-        guard let appBundleName = appBundleName else {
-            throw "lc.appList.bundleNotFondError".loc
-        }
-
-        let appFolderPath = payloadPath.appendingPathComponent(appBundleName)
-        
-        guard let newAppInfo = LCAppInfo(bundlePath: appFolderPath.path) else {
-            throw "lc.appList.infoPlistCannotReadError".loc
-        }
-
-        var appRelativePath = "\(newAppInfo.bundleIdentifier()!.sanitizeNonACSII()).app"
-        var outputFolder = LCPath.bundlePath.appendingPathComponent(appRelativePath)
-        var appToReplace : LCAppModel? = nil
-        // Folder exist! show alert for user to choose which bundle to replace
-        var sameBundleIdApp = sharedModel.apps.filter { app in
-            return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
-        }
-        if sameBundleIdApp.count == 0 {
-            sameBundleIdApp = sharedModel.hiddenApps.filter { app in
-                return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
-            }
-            
-            // we found a hidden app, we need to authenticate before proceeding
-            if sameBundleIdApp.count > 0 && !sharedModel.isHiddenAppUnlocked {
-                do {
-                    if !(try await LCUtils.authenticateUser()) {
-                        self.installprogressVisible = false
-                        return
-                    }
-                } catch {
-                    errorInfo = error.localizedDescription
-                    errorShow = true
-                    self.installprogressVisible = false
-                    return
-                }
-            }
-            
-        }
-        
-        if fm.fileExists(atPath: outputFolder.path) || sameBundleIdApp.count > 0 {
-            appRelativePath = "\(newAppInfo.bundleIdentifier()!)_\(Int(CFAbsoluteTimeGetCurrent())).app"
-            
-            self.installOptions = [AppReplaceOption(isReplace: false, nameOfFolderToInstall: appRelativePath)]
-            
-            for app in sameBundleIdApp {
-                self.installOptions.append(AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app))
-            }
-
-            // Crow update: replace the existing app silently instead of asking
-            var chosenOption : AppReplaceOption? = nil
-            if crowAutoReplaceBundleID == newAppInfo.bundleIdentifier(), let app = sameBundleIdApp.first {
-                chosenOption = AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app)
-            }
-            if chosenOption == nil {
-                chosenOption = await installReplaceAlert.open()
-            }
-            guard let installOptionChosen = chosenOption else {
-                // user cancelled
-                self.installprogressVisible = false
-                try fm.removeItem(at: payloadPath)
-                return
-            }
-            
-            if let appToReplace = installOptionChosen.appToReplace, appToReplace.uiIsShared {
-                outputFolder = LCPath.lcGroupBundlePath.appendingPathComponent(installOptionChosen.nameOfFolderToInstall)
-            } else {
-                outputFolder = LCPath.bundlePath.appendingPathComponent(installOptionChosen.nameOfFolderToInstall)
-            }
-            appRelativePath = installOptionChosen.nameOfFolderToInstall
-            appToReplace = installOptionChosen.appToReplace
-            if installOptionChosen.isReplace {
-                try fm.removeItem(at: outputFolder)
-            }
-        }
-        // Move it!
-        try fm.moveItem(at: appFolderPath, to: outputFolder)
-        let finalNewApp = LCAppInfo(bundlePath: outputFolder.path)
-        finalNewApp?.relativeBundlePath = appRelativePath
-        
-        guard let finalNewApp else {
-            errorInfo = "lc.appList.appInfoInitError".loc
-            errorShow = true
-            return
-        }
-        
-        // patch and sign it
-        var signError : String? = nil
-        var signSuccess = false
-        await withUnsafeContinuation({ c in
-            if appToReplace?.uiDontSign ?? false || LCUtils.appGroupUserDefault.bool(forKey: "LCDontSignApp") {
-                finalNewApp.dontSign = true
-            }
-            finalNewApp.patchExecAndSignIfNeed(completionHandler: { success, error in
-                signError = error
-                signSuccess = success
-                c.resume()
-            }, progressHandler: { signProgress in
-                installProgress.addChild(signProgress!, withPendingUnitCount: 20)
-            }, forceSign: false)
-        })
-        
         // we leave it unsigned even if signing failed
-        if let signError {
-            if signSuccess {
-                errorInfo = "\("lc.appList.signSuccessWithError".loc)\n\n\(signError)"
-            } else {
-                errorInfo = signError.loc
-            }
+        if case .installed(let signWarning?) = outcome {
+            errorInfo = signWarning
             errorShow = true
         }
-        
-        if let appToReplace {
-            LCAppModel.copy(fromApp: appToReplace, toAppInfo: finalNewApp)
-        } else {
-            // enable SDK version spoof by defalut
-            finalNewApp.spoofSDKVersion = true
-        }
-        finalNewApp.installationDate = Date.now
-        
-        DispatchQueue.main.async {
-            if let appToReplace {
-                let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
-                
-                if appToReplace.uiIsHidden {
-                    sharedModel.hiddenApps.removeAll { $0 == appToReplace }
-                    sharedModel.hiddenApps.append(newAppModel)
-                } else {
-                    sharedModel.apps.removeAll { $0 == appToReplace }
-                    sharedModel.apps.append(newAppModel)
-                }
-
-            } else {
-                let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
-                sharedModel.apps.append(newAppModel)
-                
-                // add url schemes
-                if let urlSchemes = finalNewApp.urlSchemes(), urlSchemes.count > 0 {
-                    UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes")
-                        .addObjects(from: urlSchemes as! [Any])
-                }
-            }
-
-            self.installprogressVisible = false
-        }
+        self.installprogressVisible = false
     }
     
     func startInstallFromUrl() async {

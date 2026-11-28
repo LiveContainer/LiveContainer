@@ -89,7 +89,7 @@ final class CrowStore: ObservableObject {
 
     private init() {
         watcher = model.$apps.combineLatest(model.$hiddenApps)
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] apps, hidden in self?.checkPending(apps + hidden) }
         byteWatcher = downloader.$downloadedSize.combineLatest(downloader.$totalSize)
             .receive(on: DispatchQueue.main) // RunLoop.main pauses while a scroll view is dragged
@@ -172,13 +172,17 @@ final class CrowStore: ObservableObject {
 
     // MARK: actions
 
-    /// Downloads the IPA with LC's DownloadHelper, then hands the file to LC's own install routine
-    /// (Apps tab deep link, the same path `livecontainer://install` takes). `replace` skips LC's
-    /// "replace / install as new" question for this bundle id.
-    func install(_ app: CrowAppEntry, replace: Bool, lcDownloader: DownloadHelper) async {
-        guard active == nil, !downloader.isDownloading, !lcDownloader.isDownloading else { return }
+    /// Downloads the IPA with Crow's DownloadHelper, then installs it with LC's own install routine
+    /// (`lcInstallIpa`) in the background: the user stays on Crow's screens. An installed copy of the
+    /// bundle id is replaced without asking.
+    func install(_ app: CrowAppEntry, lcDownloader: DownloadHelper) async {
+        guard active == nil, !downloader.isDownloading else { return }
         if model.multiLCStatus == 2 {
             message = "This is a secondary LiveContainer. Install apps from the primary one."
+            return
+        }
+        if model.ipaInstallRunning || lcDownloader.isDownloading {
+            message = "LiveContainer is already installing an app. Try again when it has finished."
             return
         }
         active = app
@@ -213,23 +217,57 @@ final class CrowStore: ObservableObject {
             active = nil
             return
         }
+        if model.ipaInstallRunning {
+            try? fm.removeItem(at: file)
+            active = nil
+            message = "LiveContainer is already installing an app. Try again when it has finished."
+            return
+        }
 
         let start = Date()
         pending = (app, start, file)
         installing = true
-        model.crowAutoReplaceBundleID = replace ? app.bundleID : nil
-        // tab first: LCAppListView only takes deep links while the Apps tab is selected
-        model.crowLaunching = "Installing \(app.name)…"
-        model.selectedTab = .apps
-        model.deepLink = file
-        // failsafe if LC refuses the install; the overlay also has a Hide button
+        // never stuck: unblock the bar if LC hangs (pending stays, so a late install still gets recorded)
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
-            // pending stays: a slow LC install still gets its build recorded when it lands
-            guard let self = self, self.pending?.start == start else { return }
-            self.model.crowLaunching = nil
+            try? await Task.sleep(nanoseconds: 180_000_000_000)
+            guard let self = self, self.pending?.start == start, self.active?.id == app.id else { return }
             self.active = nil
             self.installing = false
+            self.message = "Installing \(app.name) is taking unusually long. It may still finish in the background."
+        }
+        do {
+            let outcome = try await lcInstallIpa(file, sharedModel: model, progress: Progress.discreteProgress(totalUnitCount: 100), delegate: nil) { options in
+                // never ask: replace the installed copy (also a locked hidden one Crow can't see), else a new folder
+                options.first(where: { $0.isReplace }) ?? options.first
+            }
+            switch outcome {
+            case .installed(let signWarning):
+                // checkPending records the build once LC's app list has the new app
+                if let signWarning {
+                    message = "\(app.name) was installed, but signing reported a problem:\n\n\(signWarning)"
+                }
+                // LC appends the app asynchronously; if it never matches the manifest's bundle id, don't hang
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if pending?.start == start {
+                    finishFailed(start)
+                    message = "\(app.name) was installed, but its bundle id is not \(app.bundleID) as the manifest says."
+                }
+            case .cancelled:
+                finishFailed(start)
+            }
+        } catch {
+            message = "LiveContainer could not install \(app.name): \(error.localizedDescription)"
+            finishFailed(start)
+        }
+    }
+
+    private func finishFailed(_ start: Date) {
+        guard let p = pending, p.start == start else { return }
+        try? FileManager.default.removeItem(at: p.file)
+        pending = nil
+        if active?.id == p.app.id {
+            active = nil
+            installing = false
         }
     }
 
@@ -248,7 +286,7 @@ final class CrowStore: ObservableObject {
     }
 
     var statusLine: String {
-        if installing { return "Installing…" }
+        if installing { return "Authenticating…" }
         var line = "Downloading - \(crowBytes(received))"
         if total > 0 { line += " of \(crowBytes(total))" }
         if speed > 0 { line += " - \(crowBytes(Int64(speed)))/s" }
@@ -310,8 +348,6 @@ final class CrowStore: ObservableObject {
             active = nil
             installing = false
         }
-        model.crowLaunching = nil
-        model.selectedTab = .crow // install done: back to the Library instead of LC's Apps list
         UserDefaults.standard.set(recorded, forKey: CrowDefaults.installedKey)
         try? FileManager.default.removeItem(at: p.file)
         pending = nil

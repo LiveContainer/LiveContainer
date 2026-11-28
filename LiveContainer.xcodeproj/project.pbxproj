@@ -33,6 +33,7 @@
 		E16D95742E1CD2980068EB63 /* LCMachOUtils.m in Sources */ = {isa = PBXBuildFile; fileRef = E16D94DE2E1CC8200068EB63 /* LCMachOUtils.m */; };
 		E16D95752E1CD2B90068EB63 /* LiveContainerShared.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1292BD62DCA3B660065E12D /* LiveContainerShared.framework */; };
 		E1946AD83041BFF8005CBEDD /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1946AD63041BFDD005CBEDD /* IOKit.framework */; };
+		C0517C01000000000000AA01 /* CrowSyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0517C01000000000000AA02 /* CrowSyncCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -322,6 +323,7 @@
 				E1946AD83041BFF8005CBEDD /* IOKit.framework in Frameworks */,
 				E16D95752E1CD2B90068EB63 /* LiveContainerShared.framework in Frameworks */,
 				174140D62D9C176F00F3F928 /* libarchive.tbd in Frameworks */,
+				C0517C01000000000000AA01 /* CrowSyncCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -553,6 +555,7 @@
 			);
 			name = LiveContainerSwiftUI;
 			packageProductDependencies = (
+				C0517C01000000000000AA02 /* CrowSyncCore */,
 			);
 			productName = LiveContainerSwiftUI;
 			productReference = 17413FB52D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework */;
@@ -832,6 +835,9 @@
 				zh_TW,
 			);
 			mainGroup = 17DCE9942C7067EC00731D42;
+			packageReferences = (
+				C0517C01000000000000AA03 /* XCLocalSwiftPackageReference "ios-sync/CrowSyncCore" */,
+			);
 			packageReferences = (
 			);
 			preferredProjectObjectVersion = 56;
@@ -2053,6 +2059,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		C0517C01000000000000AA03 /* XCLocalSwiftPackageReference "ios-sync/CrowSyncCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "ios-sync/CrowSyncCore";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C0517C01000000000000AA02 /* CrowSyncCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CrowSyncCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 17DCE9952C7067EC00731D42 /* Project object */;
 }

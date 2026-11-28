@@ -144,7 +144,7 @@ final class EngineTests: XCTestCase {
         try await assertKind(await a.sync(folders ? a.world("World") : main), "pushed")
         writeFile(b.root, path, "from B")
         let o = try await b.sync(folders ? b.world("World") : main)
-        guard case .conflict(let c) = o else { throw XCTSkip("expected conflict, got \(o)") }
+        guard case .conflict(let c) = o else { XCTFail("expected conflict, got \(o)"); throw SyncError.cancelled }
         XCTAssertEqual(c.remote.device.name, "A")
         XCTAssertEqual(c.localDevice, "B")
         XCTAssertGreaterThan(c.localSize, 0)

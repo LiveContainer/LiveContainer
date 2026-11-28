@@ -166,6 +166,8 @@ private struct CrowAppCard: View {
             case .installed:
                 Button("Play") { store.play(app) }
                     .buttonStyle(CrowButton(kind: .play, compact: true))
+                    // launching replaces this process and would kill a running install
+                    .disabled(store.installing)
             case .notInstalled:
                 Button("Install") { Task { await store.install(app, lcDownloader: downloadHelper) } }
                     .buttonStyle(CrowButton(kind: .tinted, compact: true))
@@ -255,6 +257,7 @@ struct CrowAppPage: View {
         .crowChrome(transparentBar: true)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(false)
     }
 
     /// Hero art (or a gradient) fading into the page; runs under the status bar.
@@ -323,6 +326,8 @@ struct CrowAppPage: View {
     private var playButton: some View {
         Button { store.play(app) } label: { Label("Play", systemImage: "play.fill") }
             .buttonStyle(CrowButton(kind: .play))
+            // launching replaces this process and would kill a running install
+            .disabled(store.installing)
     }
 
     private func install() {
@@ -465,6 +470,7 @@ struct CrowDownloadsView: View {
         .crowChrome()
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(false)
     }
 
     private func subtitle(_ record: CrowDownloadRecord) -> String {

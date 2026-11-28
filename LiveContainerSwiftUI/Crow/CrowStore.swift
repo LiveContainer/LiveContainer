@@ -287,9 +287,9 @@ final class CrowStore: ObservableObject {
 
     var statusLine: String {
         if installing { return "Authenticating…" }
-        var line = "Downloading - \(crowBytes(received))"
+        var line = "Downloading · \(crowBytes(received))"
         if total > 0 { line += " of \(crowBytes(total))" }
-        if speed > 0 { line += " - \(crowBytes(Int64(speed)))/s" }
+        if speed > 0 { line += " · \(crowBytes(Int64(speed)))/s" }
         return line
     }
 

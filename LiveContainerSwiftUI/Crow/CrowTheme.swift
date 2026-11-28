@@ -42,7 +42,8 @@ struct CrowButton: ButtonStyle {
 
     private var colors: (top: Color, bottom: Color, text: Color) {
         switch kind {
-        case .play: return (.crowGreen, .crowGreenDark, .white)
+        // deeper than crowGreen so white text reads: ~3.1:1 at the top, >=4.5:1 mid-gradient (17pt semibold is large text)
+        case .play: return (Color(crowHex: 0x2BA358), Color(crowHex: 0x1B7A3E), .white)
         case .install: return (.crowBlue, Color(crowHex: 0x0879C8), .white)
         case .tinted: return (Color(crowHex: 0x294862), Color(crowHex: 0x243F57), Color(crowHex: 0x83CEFF))
         case .plain: return (Color(crowHex: 0x2B4054), Color(crowHex: 0x24384B), Color(crowHex: 0x9EB4C7))
@@ -75,7 +76,7 @@ struct CrowButton: ButtonStyle {
             }
         }
         .foregroundColor(c.text)
-        .opacity(configuration.isPressed ? 0.6 : (isEnabled ? 1 : 0.75))
+        .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.45))
     }
 }
 
@@ -100,13 +101,14 @@ struct CrowPill: View {
 struct CrowSectionHeader: View {
     let title: String
     var count: Int? = nil
+    @ScaledMetric(relativeTo: .title3) private var size: CGFloat = 19
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.system(size: 19, weight: .bold)).foregroundColor(.white)
+            Text(title).font(.system(size: size, weight: .bold)).foregroundColor(.white)
             Spacer()
             if let count {
-                Text("\(count)").font(.system(size: 13, weight: .medium)).foregroundColor(.crowDim)
+                Text("\(count)").font(.footnote.weight(.medium)).foregroundColor(.crowDim)
             }
         }
     }
@@ -151,7 +153,8 @@ struct CrowProgressLine: View {
     }
 }
 
-/// Hero stand-in when the manifest has none: the first screenshot, else the icon, blurred over crowBG.
+/// Hero stand-in when the manifest has none: a blurred first screenshot, else a designed navy backdrop
+/// (blue glow, faint icon tint, diagonal hairlines, vignette). Blurring a dark icon alone gives grey mush.
 struct CrowHeroBackdrop: View {
     let app: CrowAppEntry
 
@@ -165,12 +168,29 @@ struct CrowHeroBackdrop: View {
                         .saturation(1.2)
                         .opacity(0.7)
                 } placeholder: { Color.clear }
-            } else if let icon = app.icon {
-                AsyncImage(url: icon) { image in
-                    image.resizable().scaledToFill()
-                        .blur(radius: 40, opaque: true)
-                        .opacity(0.5)
-                } placeholder: { Color.clear }
+            } else {
+                RadialGradient(colors: [Color.crowBlue.opacity(0.35), .clear], center: UnitPoint(x: 0.15, y: 0.1),
+                               startRadius: 0, endRadius: 320)
+                if let icon = app.icon {
+                    AsyncImage(url: icon) { image in
+                        image.resizable().scaledToFill()
+                            .blur(radius: 50, opaque: true)
+                            .saturation(1.8)
+                            .opacity(0.35)
+                            .blendMode(.screen)
+                    } placeholder: { Color.clear }
+                }
+                Canvas { context, size in
+                    var path = Path()
+                    var x = -size.height
+                    while x < size.width {
+                        path.move(to: CGPoint(x: x, y: size.height))
+                        path.addLine(to: CGPoint(x: x + size.height, y: 0))
+                        x += 14
+                    }
+                    context.stroke(path, with: .color(.white.opacity(0.03)), lineWidth: 1)
+                }
+                RadialGradient(colors: [.clear, .black.opacity(0.35)], center: .center, startRadius: 80, endRadius: 360)
             }
         }
     }

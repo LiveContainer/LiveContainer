@@ -69,6 +69,7 @@ struct LCEntitlementView : View {
 
                     }
                 }
+                .listRowBackground(Color.crowCard)
 
                 
                 Section {
@@ -80,7 +81,9 @@ struct LCEntitlementView : View {
                     Text(entitlementContent)
                         .font(.system(.subheadline, design: .monospaced))
                 }
+                .listRowBackground(Color.crowCard)
             }
+            .crowChrome()
             .navigationTitle(isLiveProcess ? "LiveProcess Entitlements" : "LiveContainer Entitlements")
             .navigationBarTitleDisplayMode(.inline)
         } else {
@@ -239,6 +242,7 @@ struct LCJITLessDiagnoseView : View {
                         }
                     }
                 }
+                .listRowBackground(Color.crowCard)
                     
                 Section() {
                     HStack {
@@ -297,6 +301,7 @@ struct LCJITLessDiagnoseView : View {
                     }
                     
                 }
+                .listRowBackground(Color.crowCard)
                                 
                 Section {
                     Button {
@@ -315,8 +320,10 @@ struct LCJITLessDiagnoseView : View {
                             .rainbow()
                     }
                 }
+                .listRowBackground(Color.crowCard)
 
             }
+            .crowChrome()
             .navigationTitle("lc.settings.jitlessDiagnose".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

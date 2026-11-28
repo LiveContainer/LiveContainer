@@ -15,6 +15,7 @@ struct LCStorageManagementView: View {
             )
             LCInstalledAppsSection(breakdown: model.breakdown)
         }
+        .crowChrome()
         .navigationTitle("lc.settings.storageManagement".loc)
         .navigationBarTitleDisplayMode(.inline)
         .task {

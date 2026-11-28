@@ -34,36 +34,45 @@ struct LCMultitaskSettingView: View {
                 Toggle(isOn: $launchInMultitaskMode) {
                     Text("lc.settings.autoLaunchInMultitaskMode".loc)
                 }
+                .tint(.crowViolet)
                 
                 if multitaskMode == .virtualWindow {
                     Toggle(isOn: $launchMultitaskMaximized) {
                         Text("lc.settings.launchMultitaskMaximized".loc)
                     }
+                    .tint(.crowViolet)
                     if launchMultitaskMaximized {
                         Toggle(isOn: $onlyOneAppOnStage) {
                             Text("lc.settings.onlyOneAppOnStage".loc)
                         }
+                        .tint(.crowViolet)
                     }
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
                     }
+                    .tint(.crowViolet)
                     Toggle(isOn: $skipTerminatedScreen) {
                         Text("lc.settings.skipTerminatedScreen".loc)
                     }
+                    .tint(.crowViolet)
                     if skipTerminatedScreen {
                         Toggle(isOn: $restartTerminatedApp) {
                             Text("lc.settings.restartTerminatedApp".loc)
                         }
+                        .tint(.crowViolet)
                     }
                     Toggle(isOn: $bottomWindowBar) {
                         Text("lc.settings.bottomWindowBar".loc)
                     }
+                    .tint(.crowViolet)
                     Toggle(isOn: $redirectURLToHost) {
                         Text("lc.settings.redirectURLToHost".loc)
                     }
+                    .tint(.crowViolet)
 
                 }
             }
+            .listRowBackground(Color.crowCard)
             
             Section {
                 VStack(alignment: .leading, spacing: 12) {
@@ -84,8 +93,11 @@ struct LCMultitaskSettingView: View {
                 Toggle(isOn: $hideCollapsedDock) {
                     Text("lc.settings.hideCollapsedDock".loc)
                 }
+                .tint(.crowViolet)
             }
+            .listRowBackground(Color.crowCard)
         }
+        .crowChrome()
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

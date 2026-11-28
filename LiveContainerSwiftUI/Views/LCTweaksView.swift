@@ -107,6 +107,7 @@ struct LCTweakFolderView : View {
                                 get: { tweakItem.isEnabled },
                                 set: { setTweakEnabled(tweakItem: tweakItem, enabled: $0) }
                             ))
+                            .tint(.crowViolet)
                             .labelsHidden()
                         }
                     }
@@ -138,7 +139,9 @@ struct LCTweakFolderView : View {
                         .font(.system(size: 12))
                 }
             }
+            .listRowBackground(Color.crowCard)
         }
+        .crowChrome()
         .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseUrl.lastPathComponent)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

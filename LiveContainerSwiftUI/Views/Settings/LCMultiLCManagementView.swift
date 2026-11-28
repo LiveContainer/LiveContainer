@@ -85,8 +85,9 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
                 InstallAnotherLCButton(lcName: "LiveContainer2", delegate: self)
                 InstallAnotherLCButton(lcName: "LiveContainer3", delegate: self)
             } header: {
-                Text("lc.settings.multiLCInstall".loc)
+                CrowEyebrow("lc.settings.multiLCInstall".loc)
             }
+            .listRowBackground(Color.crowCard)
 
             Section {
                 ForEach(launchPriorityItems) { item in
@@ -97,21 +98,26 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
                     saveLaunchPriority()
                 }
             } header: {
-                Text("lc.settings.multiLCLaunchPriority".loc)
+                CrowEyebrow("lc.settings.multiLCLaunchPriority".loc)
             } footer: {
                 Text("lc.settings.multiLCLaunchPriorityDesc".loc)
             }
+            .listRowBackground(Color.crowCard)
             Section {
                 Toggle(isOn: $useGameCategory) {
                     Text("lc.settings.multiLCInstall.useGameCategory".loc)
                 }
+                .tint(.crowViolet)
                 Toggle(isOn: $allowGameMode) {
                     Text("lc.settings.multiLCInstall.allowGameMode".loc)
                 }
+                .tint(.crowViolet)
             } header: {
-                Text("lc.common.miscellaneous".loc)
+                CrowEyebrow("lc.common.miscellaneous".loc)
             }
+            .listRowBackground(Color.crowCard)
         }
+        .crowChrome()
         .environment(\.editMode, .constant(.active))
         .onAppear {
             reloadLaunchPriorityItems()

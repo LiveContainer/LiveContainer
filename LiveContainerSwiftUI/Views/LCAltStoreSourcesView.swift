@@ -543,6 +543,7 @@ struct LCSourcesView: View {
                     }
                 }
             }
+            .crowChrome()
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -772,8 +773,9 @@ private struct ManageSourcesSheet: View {
                         }
                     }
                 } header: {
-                    Text("lc.sources.manage.current".loc)
+                    CrowEyebrow("lc.sources.manage.current".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
@@ -795,15 +797,17 @@ private struct ManageSourcesSheet: View {
                                     .frame(maxWidth: .infinity)
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(CrowButton(kind: .install))
                         .disabled(manualSourceValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isAddingManual)
                     }
                     .padding(.vertical, 4)
                 } header: {
-                    Text("lc.sources.manage.manual".loc)
+                    CrowEyebrow("lc.sources.manage.manual".loc)
                 }
+                .listRowBackground(Color.crowCard)
             }
             .listStyle(.insetGrouped)
+            .crowChrome()
             .navigationTitle("lc.sources.addSource".loc)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1035,7 +1039,7 @@ private struct LCSourceAppBanner: View {
             } label: {
                 Text("lc.common.install".loc)
                     .bold()
-                    .foregroundColor(.white)
+                    .foregroundColor(.crowTealText)
                     .lineLimit(1)
                     .frame(height: 32)
                     .minimumScaleFactor(0.1)
@@ -1046,8 +1050,9 @@ private struct LCSourceAppBanner: View {
             .frame(height: 32)
             .fixedSize()
             .background(
-                Capsule().fill(dynamicColors ? primaryColor : Color("FontColor"))
+                Capsule().fill(Color.crowTeal.opacity(0.18))
             )
+            .overlay(Capsule().strokeBorder(Color.crowTeal.opacity(0.55), lineWidth: 1))
             .clipShape(Capsule())
         }
         .padding()

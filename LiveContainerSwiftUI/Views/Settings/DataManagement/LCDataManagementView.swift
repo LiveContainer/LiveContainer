@@ -87,6 +87,7 @@ struct LCDataManagementView : View {
                 }
 
             }
+            .listRowBackground(Color.crowCard)
             
             Section {
                 Button {
@@ -95,6 +96,7 @@ struct LCDataManagementView : View {
                     Text("lc.settings.clearIconCache".loc)
                 }
             }
+            .listRowBackground(Color.crowCard)
             
             Section {
                 ForEach(folderPaths, id:\.desc) { path in
@@ -118,7 +120,9 @@ struct LCDataManagementView : View {
                     }
                 }
             }
+            .listRowBackground(Color.crowCard)
         }
+        .crowChrome()
         .navigationTitle("lc.settings.dataManagement".loc)
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow){

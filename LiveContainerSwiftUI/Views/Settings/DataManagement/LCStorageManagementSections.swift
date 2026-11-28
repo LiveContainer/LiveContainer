@@ -134,6 +134,7 @@ struct LCStorageSummarySection: View {
             }
             .padding(.vertical, 2)
         }
+        .listRowBackground(Color.crowCard)
     }
 
     private var displayItems: [LCStorageSummaryDisplayItem] {
@@ -232,6 +233,7 @@ struct LCInstalledAppsSection: View {
         Section("lc.storage.installedApps".loc) {
             content
         }
+        .listRowBackground(Color.crowCard)
     }
 
     @ViewBuilder
@@ -355,6 +357,7 @@ private struct LCAppStorageDetailView: View {
                 }
 
             }
+            .listRowBackground(Color.crowCard)
 
             if !appItem.containerDetails.isEmpty {
                 Section("lc.storage.containers".loc) {
@@ -362,8 +365,10 @@ private struct LCAppStorageDetailView: View {
                         appContainerRow(container)
                     }
                 }
+                .listRowBackground(Color.crowCard)
             }
         }
+        .crowChrome()
         .navigationTitle(appItem.appModel.displayName)
         .navigationBarTitleDisplayMode(.inline)
     }

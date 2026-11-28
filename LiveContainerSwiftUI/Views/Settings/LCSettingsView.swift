@@ -116,10 +116,11 @@ struct LCSettingsView: View {
                         }
 
                     } header: {
-                        Text("lc.settings.jitLess".loc)
+                        CrowEyebrow("lc.settings.jitLess".loc)
                     } footer: {
                         Text("lc.settings.jitLessDesc".loc)
                     }
+                    .listRowBackground(Color.crowCard)
                 }
                 if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
                     Section{
@@ -145,6 +146,7 @@ struct LCSettingsView: View {
                     } footer: {
                         Text("lc.settings.multiLCDesc".loc)
                     }
+                    .listRowBackground(Color.crowCard)
                 }
                 
                 if #available(iOS 16.1, *) {
@@ -157,6 +159,7 @@ struct LCSettingsView: View {
                     } footer: {
                         Text("lc.settings.multitaskDesc".loc)
                     }
+                    .listRowBackground(Color.crowCard)
                 }
                 
                 Section {
@@ -189,6 +192,7 @@ struct LCSettingsView: View {
                 } footer: {
                     Text("lc.settings.JitDesc".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section {
                     Picker(selection: $selected32BitEmulator) {
@@ -200,65 +204,79 @@ struct LCSettingsView: View {
                         Text("lc.settings.selected32BitEmulator".loc)
                     }
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section{
                     Toggle(isOn: $dynamicColors) {
                         Text("lc.settings.dynamicColors".loc)
                     }
+                    .tint(.crowViolet)
                     if #available(iOS 18.0, *) {
                         Toggle(isOn: $darkModeIcon) {
                             Text("lc.settings.darkModeIcon".loc)
                         }
+                        .tint(.crowViolet)
                     }
                     
                 } header: {
-                    Text("lc.settings.interface".loc)
+                    CrowEyebrow("lc.settings.interface".loc)
                 } footer: {
                     Text("lc.settings.dynamicColors.desc".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 Section{
                     Toggle(isOn: $frameShortIcon) {
                         Text("lc.settings.FrameIcon".loc)
                     }
+                    .tint(.crowViolet)
                 } header: {
-                    Text("lc.common.miscellaneous".loc)
+                    CrowEyebrow("lc.common.miscellaneous".loc)
                 } footer: {
                     Text("lc.settings.FrameIconDesc".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section {
                     Toggle(isOn: $silentSwitchApp) {
                         Text("lc.settings.silentSwitchApp".loc)
                     }
+                    .tint(.crowViolet)
                 } footer: {
                     Text("lc.settings.silentSwitchAppDesc".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section {
                     Toggle(isOn: $silentOpenWebPage) {
                         Text("lc.settings.silentOpenWebPage".loc)
                     }
+                    .tint(.crowViolet)
                 } footer: {
                     Text("lc.settings.silentOpenWebPageDesc".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 
                 if sharedModel.isHiddenAppUnlocked {
                     Section {
                         Toggle(isOn: $strictHiding) {
                             Text("lc.settings.strictHiding".loc)
                         }
+                        .tint(.crowViolet)
                     } footer: {
                         Text("lc.settings.strictHidingDesc".loc)
                     }
+                    .listRowBackground(Color.crowCard)
                 }
                 
                 Section {
                     Toggle(isOn: $dontSignApp) {
                         Text("lc.settings.dontSign".loc)
                     }
+                    .tint(.crowViolet)
                 } footer: {
                     Text("lc.settings.dontSignDesc".loc)
                 }
+                .listRowBackground(Color.crowCard)
 
                 Section {
                     Button {
@@ -267,6 +285,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.clearNotifications".loc)
                     }
                 }
+                .listRowBackground(Color.crowCard)
 
                 Section {
                     if sharedModel.multiLCStatus != 2 {
@@ -282,6 +301,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.dataManagement".loc)
                     }
                 }
+                .listRowBackground(Color.crowCard)
                 
                 Section {
                     HStack {
@@ -303,10 +323,11 @@ struct LCSettingsView: View {
                         }
                     }
                 } header: {
-                    Text("lc.settings.about".loc)
+                    CrowEyebrow("lc.settings.about".loc)
                 } footer: {
                     Text("lc.settings.warning".loc)
                 }
+                .listRowBackground(Color.crowCard)
                 
                 VStack{
                     Text(LCUtils.getVersionInfo())
@@ -324,21 +345,27 @@ struct LCSettingsView: View {
                         Toggle(isOn: $injectToLCItelf) {
                             Text("lc.settings.injectLCItself".loc)
                         }
+                        .tint(.crowViolet)
                         Toggle(isOn: $ignoreJITOnLaunch) {
                             Text("Ignore JIT on Launching App")
                         }
+                        .tint(.crowViolet)
                         Toggle(isOn: $keepSelectedWhenQuit) {
                             Text("Keep Selected App when Quit")
                         }
+                        .tint(.crowViolet)
                         Toggle(isOn: $waitForDebugger) {
                             Text("Wait For Debugger")
                         }
+                        .tint(.crowViolet)
                         Toggle(isOn: $sharePrivateDataWithLiveProcess) {
                             Text("Allow Private Data access from LiveProcess")
                         }
+                        .tint(.crowViolet)
                         Toggle(isOn: $disableLiveProcessWatchdog) {
                             Text("Disable LiveProcess watchdog termination")
                         }
+                        .tint(.crowViolet)
                         Button {
                             export()
                         } label: {
@@ -375,8 +402,10 @@ struct LCSettingsView: View {
                     } footer: {
                         Text("lc.settings.injectLCItselfDesc".loc)
                     }
+                    .listRowBackground(Color.crowCard)
                 }
             }
+            .crowChrome()
             .navigationBarTitle("lc.tabView.settings".loc)
             .alert("lc.common.error".loc, isPresented: $errorShow){
             } message: {

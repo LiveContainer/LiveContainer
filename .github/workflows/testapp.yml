@@ -1,0 +1,67 @@
+name: Build Crow Test App
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Marketing version
+        default: "1.0.0"
+      build:
+        description: Build number (integer)
+        default: "1"
+
+jobs:
+  build:
+    runs-on: macos-26
+    concurrency:
+      group: testapp
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ inputs.build }}
+    steps:
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.6'
+      - uses: actions/checkout@v6
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          cd testapp && xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build -project testapp/CrowTestApp.xcodeproj -scheme CrowTestApp \
+            -sdk iphoneos -arch arm64 -configuration Release \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO | xcpretty
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R dd/Build/Products/Release-iphoneos/CrowTestApp.app Payload/
+          plist=Payload/CrowTestApp.app/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$VERSION" "$plist"
+          plutil -replace CFBundleVersion -string "$BUILD" "$plist"
+          zip -r CrowTestApp.ipa Payload -x "._*" -x ".DS_Store"
+          ls -l CrowTestApp.ipa
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete testapp --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
+          gh release create testapp CrowTestApp.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Crow Test App" --notes "Test build $VERSION ($BUILD). Unsigned." --prerelease
+      - name: Update apps.json
+        run: |
+          git fetch origin main && git checkout -B main origin/main
+          python3 .github/make_testapp_entry.py "$VERSION" "$BUILD" CrowTestApp.ipa
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add apps.json
+          git commit -m "Test app $VERSION ($BUILD) [skip ci]"
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 3
+          done
+          exit 1

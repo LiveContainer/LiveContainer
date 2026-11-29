@@ -51,8 +51,8 @@ struct CrowRadialMenu: View {
     let dismiss: () -> Void
     @State private var shown = false
 
-    private let radius: CGFloat = 132
-    private let step = 42.0 // degrees between actions
+    private let radius: CGFloat = 100
+    private var step: Double { actions.count > 1 ? min(55, 200 / Double(actions.count - 1)) : 0 } // degrees; fan spans up to ±100°
 
     var body: some View {
         GeometryReader { geo in
@@ -78,7 +78,7 @@ struct CrowRadialMenu: View {
                             Image(systemName: a.symbol)
                                 .font(.system(size: 22, weight: .medium))
                                 .foregroundColor(a.tint)
-                                .frame(width: 58, height: 58)
+                                .frame(width: 52, height: 52)
                                 .background(Circle().fill(Color.crowCard))
                                 .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
                             Text(a.label)

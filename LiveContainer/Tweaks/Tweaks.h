@@ -18,6 +18,7 @@ void initDead10ccFix(void);
 void IDFVHookInit(NSUUID* uuid);
 void NSExtensionGuestHooksInit(NSURL *appURL, NSURL *containerURL);
 void GuestExtensionHooksInit(void);
+void MultitaskTouchSignalInit(void);
 
 @interface NSBundle(LiveContainer)
 - (instancetype)initWithPathForMainBundle:(NSString *)path;

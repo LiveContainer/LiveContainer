@@ -141,6 +141,7 @@ final class LCGlassDockController: NSObject, ObservableObject, UIGestureRecogniz
             let overlay = makeContainer(in: window, dock: dock)
             window.bringSubviewToFront(overlay)
             installTouchWatcher(in: window)
+            observeGuestTouches()
 
             // Each run starts with the keys closed, as Andarium's do.
             if !dock.isCollapsed {
@@ -244,6 +245,36 @@ final class LCGlassDockController: NSObject, ObservableObject, UIGestureRecogniz
         guard isPresented, isOpen, LCGlassDockDefaults.closesOnTouch, let container else { return }
         if interactiveRect.contains(touch.location(in: container)) { return }
         if Self.isWindowChrome(touch.view) { return }
+        setOpen(false)
+    }
+
+    /// Posted by the apps in multitask windows when a touch begins in them
+    /// (LiveContainer/Tweaks/MultitaskTouchSignal.m). Their touches go
+    /// straight to their own process, so the window never sees them.
+    static let guestTouchNotification = "com.livecontainer.multitask.guestTouchBegan"
+    private var observingGuestTouches = false
+
+    private func observeGuestTouches() {
+        guard !observingGuestTouches else { return }
+        observingGuestTouches = true
+        // The controller is a singleton, so it outlives the observation.
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(),
+            { _, observer, _, _, _ in
+                guard let observer else { return }
+                let controller = Unmanaged<LCGlassDockController>.fromOpaque(observer).takeUnretainedValue()
+                DispatchQueue.main.async { controller.guestTouchBegan() }
+            },
+            Self.guestTouchNotification as CFString,
+            nil,
+            .deliverImmediately)
+    }
+
+    /// A touch in an app's window closes the open keys, as a touch anywhere
+    /// in LiveContainer does. The touch itself reaches the app unchanged.
+    private func guestTouchBegan() {
+        guard isPresented, isOpen, LCGlassDockDefaults.closesOnTouch else { return }
         setOpen(false)
     }
 

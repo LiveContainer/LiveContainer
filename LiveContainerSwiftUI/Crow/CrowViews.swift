@@ -123,6 +123,8 @@ struct CrowLibraryView: View {
     @State private var radial: (item: CrowRowItem, frame: CGRect)?
     @State private var shareItem: CrowRowItem?
     @State private var pickingROM = false
+    @State private var playingROM: CrowEmuGame?
+    @State private var roms = CrowEmuStorage.library()
     @StateObject private var uninstallAlert = YesNoHelper()
     @StateObject private var deleteDataAlert = YesNoHelper()
     @State private var uninstallError: String?
@@ -139,6 +141,7 @@ struct CrowLibraryView: View {
                 let installed = sorted(items.filter(isInstalled))
                 section("Favorites", installed.filter { favorites.contains($0.id) })
                 section("Installed", installed.filter { !favorites.contains($0.id) })
+                gamesSection
                 section("Available", sorted(items.filter { !isInstalled($0) }))
                 if !store.apps.isEmpty {
                     footer.crowRow(top: 24, bottom: 24)
@@ -167,7 +170,7 @@ struct CrowLibraryView: View {
             }
         }
         .navigationViewStyle(.stack)
-        .modifier(CrowEmuLauncher(picking: $pickingROM))
+        .modifier(CrowEmuLauncher(picking: $pickingROM, game: $playingROM, onImported: { roms = CrowEmuStorage.library() }))
         // on the NavigationView so it stays above the tab bar on pushed pages too
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CrowDownloadBar(store: store) { showDownloads = true }
@@ -276,6 +279,43 @@ struct CrowLibraryView: View {
     }
 
     @ViewBuilder
+    @ViewBuilder
+    private var gamesSection: some View {
+        if !roms.isEmpty {
+            CrowSectionHeader(title: "Games").crowRow(top: 12, bottom: 12)
+            ForEach(roms) { game in
+                Button { playingROM = game } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "gamecontroller.fill")
+                            .font(.system(size: 26))
+                            .foregroundColor(.crowTealText)
+                            .frame(width: 64, height: 64)
+                            .background(RoundedRectangle(cornerRadius: 64 * 0.22, style: .continuous).fill(Color.crowBG))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(game.title).font(.crowBody(17, weight: .semibold, relativeTo: .headline)).foregroundColor(.crowTextPrimary).lineLimit(1)
+                            Text(game.system.rawValue.uppercased()).font(.crowMono(13, relativeTo: .footnote)).foregroundColor(.crowDim)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "play.fill").foregroundColor(.crowTealText)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 96)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: crowRadius, style: .continuous).fill(Color.crowSurface2))
+                    .overlay(RoundedRectangle(cornerRadius: crowRadius, style: .continuous).strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .crowRow(bottom: 12)
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        CrowEmuStorage.delete(game)
+                        roms = CrowEmuStorage.library()
+                    } label: { Label("Delete", systemImage: "trash") }
+                }
+            }
+        }
+    }
+
     private func section(_ title: String, _ list: [CrowRowItem]) -> some View {
         if !list.isEmpty {
             CrowSectionHeader(title: title)
@@ -445,7 +485,7 @@ struct CrowLibraryView: View {
             Button {
                 NotificationCenter.default.post(name: NSNotification.CrowPickIPANotification, object: nil)
             } label: { Label("Install IPA from file", systemImage: "doc.badge.plus") }
-            Button { pickingROM = true } label: { Label("Play GBA ROM…", systemImage: "gamecontroller") }
+            Button { pickingROM = true } label: { Label("Add a game (ROM)…", systemImage: "gamecontroller") }
         } label: { roundIcon("plus") }
         .accessibilityLabel("Add")
     }

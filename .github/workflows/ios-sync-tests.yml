@@ -22,3 +22,9 @@ jobs:
           set -o pipefail
           xcodebuild -scheme CrowSyncCore -destination 'generic/platform=iOS' build | xcpretty
 
+      - name: Build CrowMGBA (mGBA core) for iOS
+        working-directory: ios-emu/CrowMGBA
+        run: |
+          set -o pipefail
+          xcodebuild -scheme CrowMGBA -destination 'generic/platform=iOS' build 2>&1 | tee build.log | xcpretty \
+            || { grep -E "error:" build.log | sort -u | head -40; exit 1; }

@@ -1,0 +1,12 @@
+Crow's built-in Game Boy / Game Boy Advance player (LiveContainerSwiftUI/Crow/Emu) links
+a subset of mGBA 0.10.5, vendored unmodified in ios-emu/CrowMGBA/Sources/CrowMGBA/mgba
+(only crow_mgba.c and version.c in that package are Crow's own).
+
+- mGBA, Copyright (c) 2013-2024 Jeffrey Pfau and contributors. Mozilla Public License 2.0
+  (mGBA-LICENSE.txt). Upstream: https://github.com/mgba-emu/mgba
+- blip_buf 1.1.0 (src/third-party/blip_buf), Copyright (C) 2003-2009 Shay Green.
+  GNU Lesser General Public License 2.1 (blip_buf-LICENSE.txt).
+- inih (src/third-party/inih), Copyright (c) 2009 Ben Hoyt. New BSD License (inih-LICENSE.txt).
+
+Crow ships no BIOS files and no games. mGBA's built-in replacement BIOS (hle-bios.c) is used;
+users supply their own ROMs.

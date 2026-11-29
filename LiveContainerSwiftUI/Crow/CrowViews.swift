@@ -122,6 +122,7 @@ struct CrowLibraryView: View {
     @State private var favorites = CrowFavorites.load()
     @State private var radial: (item: CrowRowItem, frame: CGRect)?
     @State private var shareItem: CrowRowItem?
+    @State private var pickingROM = false
 
     private var sort: CrowLibrarySort { CrowLibrarySort(rawValue: sortRaw) ?? .recentlyPlayed }
 
@@ -163,6 +164,7 @@ struct CrowLibraryView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .modifier(CrowEmuLauncher(picking: $pickingROM))
         // on the NavigationView so it stays above the tab bar on pushed pages too
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CrowDownloadBar(store: store) { showDownloads = true }
@@ -396,6 +398,7 @@ struct CrowLibraryView: View {
             Button {
                 NotificationCenter.default.post(name: NSNotification.CrowPickIPANotification, object: nil)
             } label: { Label("Install IPA from file", systemImage: "doc.badge.plus") }
+            Button { pickingROM = true } label: { Label("Play GBA ROM…", systemImage: "gamecontroller") }
         } label: { roundIcon("plus") }
         .accessibilityLabel("Add")
     }

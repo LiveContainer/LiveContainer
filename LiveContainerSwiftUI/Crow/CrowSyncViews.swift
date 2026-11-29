@@ -82,12 +82,15 @@ struct CrowLaunchCover: View {
 /// Sync line on the app page: badge text, Sync now, Older versions; tapping a conflict opens the choice.
 struct CrowSyncStatusCard: View {
     let app: CrowAppEntry
+    /// Extra row inside the same card (the Detail page's Container row).
+    var footer: AnyView? = nil
     @ObservedObject private var sync = CrowSync.shared
     @State private var showOlder = false
 
     var body: some View {
         let badge = sync.badge(app)
         if !sync.isOn(app) {
+            VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "icloud.slash").foregroundColor(.crowDim).frame(width: 24).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -100,6 +103,8 @@ struct CrowSyncStatusCard: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
+            if let footer { CrowHairline().padding(.horizontal, 16); footer }
+            }
             .crowCard(padding: 0)
         } else {
         VStack(spacing: 0) {
@@ -142,6 +147,7 @@ struct CrowSyncStatusCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if let footer { CrowHairline().padding(.horizontal, 16); footer }
         }
         .crowCard(padding: 0)
         .sheet(isPresented: $showOlder) {

@@ -75,7 +75,7 @@ private enum CrowLibrarySort: String, CaseIterable {
 }
 
 /// One Library row: a manifest app, or an LC app that is installed but not in the manifest.
-private enum CrowRowItem: Identifiable {
+enum CrowRowItem: Identifiable {
     case crow(CrowAppEntry)
     case local(LCAppModel)
 
@@ -94,6 +94,17 @@ private enum CrowRowItem: Identifiable {
     }
 }
 
+/// 44pt circle icon for header and toolbar buttons (Library header, Detail page star and menu).
+func crowRoundIcon(_ symbol: String, tint: Color = .crowTextPrimary) -> some View {
+    Image(systemName: symbol)
+        .font(.crowBody(18, weight: .medium, relativeTo: .body))
+        .foregroundColor(tint)
+        .frame(width: 44, height: 44)
+        .background(Circle().fill(Color.crowSurface2))
+        .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .contentShape(Circle())
+}
+
 /// Library rows: Favorites, Installed and Available from the manifest plus LC-only apps.
 struct CrowLibraryView: View {
     @ObservedObject private var store = CrowStore.shared
@@ -106,7 +117,7 @@ struct CrowLibraryView: View {
     @State private var showDownloads = false
     @State private var confirming: CrowAppEntry?
     @AppStorage("crow.librarySort") private var sortRaw = CrowLibrarySort.recentlyPlayed.rawValue
-    @State private var favorites = Set(UserDefaults.standard.stringArray(forKey: "crow.favorites") ?? [])
+    @State private var favorites = CrowFavorites.load()
 
     private var sort: CrowLibrarySort { CrowLibrarySort(rawValue: sortRaw) ?? .recentlyPlayed }
 
@@ -134,6 +145,7 @@ struct CrowLibraryView: View {
             .navigationTitle("Library")
             .navigationBarHidden(true)
             .crowChrome()
+            .onAppear { favorites = CrowFavorites.load() }
             .sheet(item: $sync.shownConflict) { item in
                 CrowConflictSheet(item: item).environment(\.colorScheme, .dark)
             }
@@ -226,7 +238,7 @@ struct CrowLibraryView: View {
 
     private func toggleFavorite(_ id: String) {
         if favorites.contains(id) { favorites.remove(id) } else { favorites.insert(id) }
-        UserDefaults.standard.set(Array(favorites), forKey: "crow.favorites")
+        CrowFavorites.save(favorites)
     }
 
     private func open(_ item: CrowRowItem) {
@@ -247,7 +259,7 @@ struct CrowLibraryView: View {
                 CrowLibraryRow(item: item, store: store, onOpen: { open(item) }, onInstall: {
                     if case .crow(let app) = item { confirming = app }
                 })
-                    // hidden link: whole row opens the page; LC-only apps have no page yet
+                    // hidden link: whole row opens the page
                     .background(link(item))
                     .crowRow(bottom: 12)
                     .swipeActions(edge: .leading) {
@@ -269,11 +281,8 @@ struct CrowLibraryView: View {
         }
     }
 
-    @ViewBuilder
     private func link(_ item: CrowRowItem) -> some View {
-        if case .crow(let app) = item {
-            NavigationLink(destination: CrowAppPage(app: app, store: store)) { EmptyView() }.opacity(0)
-        }
+        NavigationLink(destination: CrowAppPage(item: item, store: store)) { EmptyView() }.opacity(0)
     }
 
     /// "16 apps · 8 installed · offline"
@@ -318,15 +327,7 @@ struct CrowLibraryView: View {
         .padding(.horizontal, 16)
     }
 
-    private func roundIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.crowBody(18, weight: .medium, relativeTo: .body))
-            .foregroundColor(.crowTextPrimary)
-            .frame(width: 44, height: 44)
-            .background(Circle().fill(Color.crowSurface2))
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-            .contentShape(Circle())
-    }
+    private func roundIcon(_ symbol: String) -> some View { crowRoundIcon(symbol) }
 
     private func roundButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { roundIcon(symbol) }
@@ -525,29 +526,53 @@ private struct CrowInstallSheet: View {
     }
 }
 
+/// Detail page for a manifest app or an LC-only app. LC-only apps have no manifest data, so no About / What's new.
 struct CrowAppPage: View {
-    let app: CrowAppEntry
+    let item: CrowRowItem
     @ObservedObject var store: CrowStore
     @EnvironmentObject private var sharedModel: SharedModel
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @ObservedObject private var sync = CrowSync.shared
+    @Environment(\.presentationMode) private var presentationMode
     @State private var expanded = false
+    @State private var favorites = CrowFavorites.load()
+    @State private var sharing = false
+    @State private var errorText: String?
+    @StateObject private var uninstallAlert = YesNoHelper()
+    @StateObject private var deleteDataAlert = YesNoHelper()
+
+    private var app: CrowAppEntry? {
+        if case .crow(let app) = item { return app }
+        return nil
+    }
+
+    private var lc: LCAppModel? {
+        switch item {
+        case .crow(let app): return store.lcApp(app)
+        case .local(let lc): return lc
+        }
+    }
 
     /// Crow installs of this app, newest first (history has no app id, so match by name).
-    private var records: [CrowDownloadRecord] { store.history.filter { $0.name == app.name } }
+    private var records: [CrowDownloadRecord] { store.history.filter { $0.name == item.name } }
+
+    private var isFavorite: Bool { favorites.contains(item.id) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(alignment: .center, spacing: 16) {
-                    CrowIconView(url: app.icon, name: app.name, size: 80)
-                        .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+                    icon
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(app.name).font(.crowDisplay(24, relativeTo: .title2)).foregroundColor(.crowTextPrimary).lineLimit(3)
-                        if let developer = app.developer {
-                            Text(developer).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowDim).lineLimit(1)
+                        Text(item.name).font(.crowDisplay(24, relativeTo: .title2)).foregroundColor(.crowTextPrimary).lineLimit(3)
+                        if let app {
+                            if let developer = app.developer {
+                                Text(developer).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowDim).lineLimit(1)
+                            }
+                            if let pill = crowStatusPill(app, store) { pill.padding(.top, 2) }
+                        } else {
+                            Text(item.id).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowDim).lineLimit(1)
                         }
-                        if let pill = crowStatusPill(app, store) { pill.padding(.top, 2) }
                     }
                 }
 
@@ -555,51 +580,51 @@ struct CrowAppPage: View {
 
                 stats
 
-                if app.saves != nil && sync.isEnabled && store.lcApp(app) != nil {
-                    CrowSyncStatusCard(app: app)
-                }
+                syncAndContainer
 
-                VStack(alignment: .leading, spacing: 12) {
-                    CrowEyebrow("About")
-                    Text(app.description).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowText)
-                        .lineSpacing(3)
-                        .lineLimit(expanded ? nil : 4)
-                    // shortcut: guesses truncation from length, measure the text if short ones show a stray More
-                    if !expanded && app.description.count > 160 {
-                        Button("More") { expanded = true }
-                            .font(.crowBody(15, weight: .semibold, relativeTo: .subheadline))
-                            .foregroundColor(.crowTealText)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                            .padding(.vertical, -8)
-                    }
-                }
-
-                if let changelog = app.changelog {
+                if let app {
                     VStack(alignment: .leading, spacing: 12) {
-                        CrowEyebrow("What's new")
-                        Text(changelog).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowText)
-                    }
-                }
-
-                if let shots = app.screenshots, !shots.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        CrowSectionHeader(title: "Screenshots", count: shots.count)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 12) {
-                                ForEach(shots, id: \.self) { url in
-                                    AsyncImage(url: url) { image in
-                                        image.resizable().scaledToFit()
-                                    } placeholder: {
-                                        Color.crowCard.frame(width: 300)
-                                    }
-                                    .frame(height: 170)
-                                    .clipShape(RoundedRectangle(cornerRadius: crowRadius, style: .continuous))
-                                }
-                            }
-                            .padding(.horizontal, 20)
+                        CrowEyebrow("About")
+                        Text(app.description).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowText)
+                            .lineSpacing(3)
+                            .lineLimit(expanded ? nil : 4)
+                        // shortcut: guesses truncation from length, measure the text if short ones show a stray More
+                        if !expanded && app.description.count > 160 {
+                            Button("More") { expanded = true }
+                                .font(.crowBody(15, weight: .semibold, relativeTo: .subheadline))
+                                .foregroundColor(.crowTealText)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                                .padding(.vertical, -8)
                         }
-                        .padding(.horizontal, -20)
+                    }
+
+                    if let changelog = app.changelog {
+                        VStack(alignment: .leading, spacing: 12) {
+                            CrowEyebrow("What's new")
+                            Text(changelog).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowText)
+                        }
+                    }
+
+                    if let shots = app.screenshots, !shots.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            CrowSectionHeader(title: "Screenshots", count: shots.count)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(shots, id: \.self) { url in
+                                        AsyncImage(url: url) { image in
+                                            image.resizable().scaledToFit()
+                                        } placeholder: {
+                                            Color.crowCard.frame(width: 300)
+                                        }
+                                        .frame(height: 170)
+                                        .clipShape(RoundedRectangle(cornerRadius: crowRadius, style: .continuous))
+                                    }
+                                }
+                                .padding(.horizontal, 20)
+                            }
+                            .padding(.horizontal, -20)
+                        }
                     }
                 }
 
@@ -616,7 +641,7 @@ struct CrowAppPage: View {
                         ForEach(Array(recent.enumerated()), id: \.element.id) { index, record in
                             HStack(spacing: 10) {
                                 Text(record.version).font(.crowMono(14, relativeTo: .footnote)).foregroundColor(.crowMonoText)
-                                if index == 0 && record.version == app.version {
+                                if index == 0 && record.version == app?.version {
                                     Text("CURRENT")
                                         .font(.crowMono(11, weight: .medium, relativeTo: .caption))
                                         .foregroundColor(.crowTealText)
@@ -634,6 +659,9 @@ struct CrowAppPage: View {
                         }
                     }
                 }
+
+                // last: the least used block
+                if let lc { CrowTweaksCard(model: lc) }
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -644,80 +672,370 @@ struct CrowAppPage: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarHidden(false)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if lc != nil {
+                    Button { toggleFavorite() } label: {
+                        crowRoundIcon(isFavorite ? "star.fill" : "star", tint: isFavorite ? .crowWarning : .crowTextPrimary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isFavorite ? "Unfavorite" : "Favorite")
+                }
+                moreMenu
+            }
+        }
+        .onAppear { favorites = CrowFavorites.load() }
+        .sheet(isPresented: $sharing) {
+            ActivityViewController(activityItems: shareItems)
+        }
+        .alert("lc.appBanner.confirmUninstallTitle".loc, isPresented: $uninstallAlert.show) {
+            Button("lc.appBanner.uninstall".loc, role: .destructive) { uninstallAlert.close(result: true) }
+            Button("lc.common.cancel".loc, role: .cancel) { uninstallAlert.close(result: false) }
+        } message: {
+            Text("lc.appBanner.confirmUninstallMsg %@".localizeWithFormat(item.name))
+        }
+        .background(
+            Color.clear.alert("lc.appBanner.deleteDataTitle".loc, isPresented: $deleteDataAlert.show) {
+                Button("lc.common.delete".loc, role: .destructive) { deleteDataAlert.close(result: true) }
+                Button("lc.common.no".loc, role: .cancel) { deleteDataAlert.close(result: false) }
+            } message: {
+                Text("lc.appBanner.deleteDataMsg %@".localizeWithFormat(item.name))
+            }
+        )
+        .background(
+            Color.clear.alert("Error", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorText ?? "")
+            }
+        )
     }
 
-    /// Version / Size / Last installed. The manifest has no release date, so the third column is the last Crow install.
+    @ViewBuilder
+    private var icon: some View {
+        Group {
+            switch item {
+            case .crow(let app):
+                CrowIconView(url: app.icon, name: app.name, size: 80)
+            case .local(let lc):
+                Image(uiImage: lc.appInfo.iconIsDarkIcon(true) ?? UIImage())
+                    .resizable().scaledToFill()
+                    .frame(width: 80, height: 80)
+                    .clipShape(RoundedRectangle(cornerRadius: 80 * 0.22, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+        }
+        .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+    }
+
+    // MARK: toolbar menu
+
+    private var moreMenu: some View {
+        Menu {
+            if lc != nil {
+                Button { play() } label: { Label("Open", systemImage: "play.fill") }
+                Button { toggleFavorite() } label: {
+                    Label(isFavorite ? "Unfavorite" : "Favorite", systemImage: isFavorite ? "star.slash" : "star")
+                }
+            }
+            Button { sharing = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
+            if let folder = lc?.uiSelectedContainer?.folderName,
+               let url = URL(string: "shareddocuments://\(LCPath.dataPath.path)/\(folder)") {
+                Button { UIApplication.shared.open(url) } label: { Label("Reveal container", systemImage: "folder") }
+            }
+            if let lc, !lc.uiIsShared {
+                Divider()
+                Button(role: .destructive) { Task { await uninstall(lc) } } label: {
+                    Label("Uninstall", systemImage: "trash").foregroundColor(.crowWarning)
+                }
+            }
+        } label: { crowRoundIcon("ellipsis") }
+        .accessibilityLabel("More")
+    }
+
+    private var shareItems: [Any] {
+        var items: [Any] = [item.name]
+        if let app { items.append(app.ipa) }
+        return items
+    }
+
+    private func play() {
+        if let app { sync.play(app) } else if let lc { store.play(local: lc) }
+    }
+
+    private func toggleFavorite() {
+        favorites = CrowFavorites.load()
+        if favorites.contains(item.id) { favorites.remove(item.id) } else { favorites.insert(item.id) }
+        CrowFavorites.save(favorites)
+    }
+
+    /// Same steps as LCAppBannerViewController.uninstall (that one is tied to UIKit alerts): confirm, optional data delete, remove.
+    private func uninstall(_ lc: LCAppModel) async {
+        guard await uninstallAlert.open() == true else { return }
+        let appInfo = lc.appInfo
+        let containers = appInfo.containers
+        var removeData = false
+        if !containers.isEmpty {
+            removeData = await deleteDataAlert.open() == true
+        }
+        do {
+            guard let bundlePath = appInfo.bundlePath() else { throw CocoaError(.fileNoSuchFile) }
+            let fm = FileManager.default
+            try fm.removeItem(atPath: bundlePath)
+            sharedModel.apps.removeAll { $0 == lc }
+            sharedModel.hiddenApps.removeAll { $0 == lc }
+            var ids = CrowFavorites.load()
+            ids.remove(item.id)
+            CrowFavorites.save(ids)
+            if removeData {
+                for container in containers {
+                    let dataUUID = container.folderName
+                    try fm.removeItem(at: LCPath.dataPath.appendingPathComponent(dataUUID))
+                    LCUtils.removeAppKeychain(dataUUID: dataUUID)
+                    DataManager.shared.model.appDataFolderNames.removeAll { $0 == dataUUID }
+                }
+            }
+            presentationMode.wrappedValue.dismiss()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    // MARK: stats
+
+    /// Only entries with data; the manifest has no release date, so Updated is the last Crow install (else LC's install date).
     private var statItems: [(String, String)] {
-        var items = [("Version", app.version)]
-        if let size = app.size { items.append(("Size", crowBytes(size))) }
-        if let date = records.first?.date {
-            items.append(("Last installed", date.formatted(.dateTime.day().month(.abbreviated))))
+        var items: [(String, String)] = []
+        let info = lc?.appInfo
+        if let app {
+            items.append(("Version", app.version))
+            if let size = app.size { items.append(("Size", crowBytes(size))) }
+        } else if let version = installedVersion(lc) {
+            items.append(("Version", version))
+        }
+        if let date = records.first?.date ?? info?.installationDate {
+            items.append(("Updated", date.formatted(.dateTime.day().month(.abbreviated))))
+        }
+        if let info {
+            if app != nil || info.crowPlaySeconds > 0 { items.append(("Playtime", playtimeText(seconds: info.crowPlaySeconds))) }
+            if let last = info.crowLastPlayed {
+                items.append(("Last played", RelativeDateTimeFormatter().localizedString(for: last, relativeTo: Date())))
+            } else if app != nil {
+                items.append(("Last played", "Never"))
+            }
+            if app != nil || info.crowLaunchCount > 0 { items.append(("Launches", "\(info.crowLaunchCount)")) }
         }
         return items
     }
 
     private var stats: some View {
-        let items = statItems
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(items.indices, id: \.self) { i in
-                    if i > 0 { Color.crowLine.frame(width: 1, height: 36) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(items[i].1).font(.crowMono(17, weight: .medium, relativeTo: .body))
-                            .foregroundColor(.crowMonoText).lineLimit(1).minimumScaleFactor(0.7)
-                        Text(items[i].0.uppercased()).font(.crowBody(12, weight: .medium, relativeTo: .caption))
-                            .foregroundColor(.crowDim).lineLimit(1)
+        let all = statItems
+        // rows of three
+        let rows = stride(from: 0, to: all.count, by: 3).map { Array(all[$0..<min($0 + 3, all.count)]) }
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(rows.indices, id: \.self) { r in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<3, id: \.self) { i in
+                        if i > 0 { Color.crowLine.frame(width: 1, height: 36).opacity(i < rows[r].count ? 1 : 0) }
+                        if i < rows[r].count {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rows[r][i].1).font(.crowMono(17, weight: .medium, relativeTo: .body))
+                                    .foregroundColor(.crowMonoText).lineLimit(1).minimumScaleFactor(0.7)
+                                Text(rows[r][i].0.uppercased()).font(.crowBody(12, weight: .medium, relativeTo: .caption))
+                                    .foregroundColor(.crowDim).lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, i > 0 ? 14 : 0)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, i > 0 ? 14 : 0)
                 }
             }
-            if store.status(app) == .update, let lc = store.lcApp(app) {
+            if let app, store.status(app) == .update, let lc {
                 let installed = installedVersion(lc) ?? store.installedBuild(app).map { "build \($0)" } ?? "Unknown"
                 Text("Installed \(installed)").font(.crowMono(13, relativeTo: .footnote)).foregroundColor(.crowDim)
             }
         }
     }
 
+    // MARK: sync + container
+
+    /// One card: Save sync (manifest apps with saves) over Container (installed apps).
+    @ViewBuilder
+    private var syncAndContainer: some View {
+        if let app, app.saves != nil, sync.isEnabled, let lc {
+            CrowSyncStatusCard(app: app, footer: AnyView(containerRow(lc)))
+        } else if let lc {
+            containerRow(lc).crowCard(padding: 0)
+        }
+    }
+
+    private func containerRow(_ lc: LCAppModel) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "shippingbox").foregroundColor(.crowDim).frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Container").font(.footnote).foregroundColor(.crowDim)
+                Text(lc.uiSelectedContainer.map { $0.name == $0.folderName ? $0.name : "\($0.name) · \($0.folderName)" } ?? "None yet")
+                    .font(.subheadline.weight(.medium)).foregroundColor(.crowText).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            NavigationLink(destination: LCAppSettingsView(model: lc)) {
+                Text("Manage").font(.crowBody(15, weight: .semibold, relativeTo: .subheadline)).foregroundColor(.crowTealText)
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
+    // MARK: actions
+
     @ViewBuilder
     private var actions: some View {
-        if store.active?.id == app.id {
-            Button {} label: {
-                Label(store.status(app) == .notInstalled ? "Installing…" : "Updating…", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(CrowButton(kind: .outline))
-            .disabled(true)
-            if store.status(app) != .notInstalled {
-                playButton
+        if let app {
+            if store.active?.id == app.id {
+                Button {} label: {
+                    Label(store.status(app) == .notInstalled ? "Installing…" : "Updating…", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(CrowButton(kind: .outline))
+                .disabled(true)
+                if store.status(app) != .notInstalled {
+                    playButton
+                }
+            } else {
+                let busy = store.active != nil || downloadHelper.isDownloading
+                switch store.status(app) {
+                case .notInstalled:
+                    Button { install(app) } label: { Label("Install", systemImage: "arrow.down.circle.fill") }
+                        .buttonStyle(CrowButton(kind: .install))
+                        .disabled(busy)
+                case .update:
+                    Button { install(app) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath") }
+                        .buttonStyle(CrowButton(kind: .install))
+                        .disabled(busy)
+                    // the installed (older) build stays playable
+                    playButton
+                case .installed:
+                    playButton
+                }
             }
         } else {
-            let busy = store.active != nil || downloadHelper.isDownloading
-            switch store.status(app) {
-            case .notInstalled:
-                Button { install() } label: { Label("Install", systemImage: "arrow.down.circle.fill") }
-                    .buttonStyle(CrowButton(kind: .install))
-                    .disabled(busy)
-            case .update:
-                Button { install() } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath") }
-                    .buttonStyle(CrowButton(kind: .install))
-                    .disabled(busy)
-                // the installed (older) build stays playable
-                playButton
-            case .installed:
-                playButton
-            }
+            playButton
         }
     }
 
     private var playButton: some View {
-        Button { sync.play(app) } label: { Label("Play", systemImage: "play.fill") }
+        Button { play() } label: { Label("Play", systemImage: "play.fill") }
             .buttonStyle(CrowButton(kind: .play))
             // launching replaces this process and would kill a running install
             .disabled(store.installing || sync.play != nil)
     }
 
-    private func install() {
+    private func install(_ app: CrowAppEntry) {
         Task { await store.install(app, lcDownloader: downloadHelper) }
+    }
+}
+
+/// True when this process has CS_DEBUGGED (JIT can run). csops is not in Swift's Darwin overlay, so it is looked up.
+private func crowJITAvailable() -> Bool {
+#if targetEnvironment(simulator)
+    return true
+#else
+    typealias CSOps = @convention(c) (Int32, UInt32, UnsafeMutableRawPointer?, Int) -> Int32
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "csops") else { return false }
+    var flags: UInt32 = 0
+    _ = unsafeBitCast(symbol, to: CSOps.self)(getpid(), 0, &flags, 4)
+    return flags & 0x10000000 != 0
+#endif
+}
+
+/// Tweaks block at the bottom of the Detail page: this app's tweak folder with a toggle per dylib / framework, and JIT.
+private struct CrowTweaksCard: View {
+    @ObservedObject var model: LCAppModel
+    @EnvironmentObject private var sharedModel: SharedModel
+    @State private var tweaks: [LCTweakItem] = []
+    @State private var errorText: String?
+
+    private var folderURL: URL? {
+        guard let folder = model.uiTweakFolder else { return nil }
+        return (model.appInfo.isShared ? LCPath.lcGroupTweakPath : LCPath.tweakPath).appendingPathComponent(folder)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CrowEyebrow("Tweaks")
+            VStack(spacing: 0) {
+                if tweaks.isEmpty {
+                    VStack(spacing: 12) {
+                        Text("No tweaks yet").font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowDim)
+                        Button { sharedModel.selectedTab = .sources } label: { Label("Browse sources", systemImage: "magnifyingglass") }
+                            .buttonStyle(CrowButton(kind: .outline))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(16)
+                }
+                ForEach(tweaks, id: \.self) { tweak in
+                    HStack(spacing: 12) {
+                        Image(systemName: tweak.isFramework ? "shippingbox.fill" : "building.columns.fill")
+                            .foregroundColor(.crowDim).frame(width: 24).accessibilityHidden(true)
+                        Text(tweak.displayName).font(.crowMono(14, relativeTo: .footnote)).foregroundColor(.crowText)
+                            .lineLimit(1).opacity(tweak.isEnabled ? 1 : 0.4)
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(get: { tweak.isEnabled }, set: { setEnabled(tweak, $0) }))
+                            .tint(.crowViolet).labelsHidden()
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    CrowHairline().padding(.horizontal, 16)
+                }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("JIT").font(.subheadline.weight(.medium)).foregroundColor(.crowText)
+                        if !crowJITAvailable() {
+                            Text("Requires JIT, which is off on this device.").font(.footnote).foregroundColor(.crowDim)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $model.uiIsJITNeeded).tint(.crowViolet).labelsHidden()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .frame(minHeight: 44)
+            }
+            .crowCard(padding: 0)
+        }
+        .onAppear(perform: reload)
+        .onChange(of: model.uiTweakFolder) { _ in reload() }
+        .alert("Error", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorText ?? "")
+        }
+    }
+
+    /// Top level of the folder only; subfolders (other than .framework) are managed in LC's Tweaks tab.
+    private func reload() {
+        guard let folderURL, let files = try? FileManager().contentsOfDirectory(atPath: folderURL.path) else {
+            tweaks = []
+            return
+        }
+        tweaks = files.sorted().compactMap { name in
+            var isDir: ObjCBool = false
+            let url = folderURL.appendingPathComponent(name)
+            FileManager().fileExists(atPath: url.path, isDirectory: &isDir)
+            let enabled = !name.hasSuffix(LCTweakItem.disabledSuffix)
+            let base = enabled ? name : String(name.dropLast(LCTweakItem.disabledSuffix.count))
+            let isFramework = isDir.boolValue && base.hasSuffix(".framework")
+            let isTweak = !isDir.boolValue && base.hasSuffix(".dylib")
+            guard (isFramework || isTweak), base != "TweakLoader.dylib" else { return nil }
+            return LCTweakItem(fileUrl: url, isFolder: isDir.boolValue, isFramework: isFramework, isTweak: isTweak, isEnabled: enabled)
+        }
+    }
+
+    private func setEnabled(_ tweak: LCTweakItem, _ enabled: Bool) {
+        do { _ = try tweak.settingEnabled(enabled) } catch { errorText = error.localizedDescription }
+        reload()
     }
 }
 

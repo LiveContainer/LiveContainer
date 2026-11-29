@@ -279,7 +279,6 @@ struct CrowLibraryView: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
     private var gamesSection: some View {
         if !roms.isEmpty {
             CrowSectionHeader(title: "Games").crowRow(top: 12, bottom: 12)
@@ -316,6 +315,7 @@ struct CrowLibraryView: View {
         }
     }
 
+    @ViewBuilder
     private func section(_ title: String, _ list: [CrowRowItem]) -> some View {
         if !list.isEmpty {
             CrowSectionHeader(title: title)

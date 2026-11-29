@@ -34,7 +34,7 @@ struct CrowProfileSet: Codable {
 
 enum CrowProfiles {
     static let key = "crow.profiles"
-    static var mods: CrowModSetApplying = CrowNoModSet()
+    static var mods: CrowModSetApplying = CrowRealModSet()
 
     private static func loadAll() -> [String: CrowProfileSet] {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -306,4 +306,10 @@ struct CrowProfilesCard: View {
             errorText = error.localizedDescription
         }
     }
+}
+
+/// Forwards profile mod-set changes to the Mods feature.
+struct CrowRealModSet: CrowModSetApplying {
+    func enabledSet(in container: URL) -> Set<String> { CrowMods.enabledSet(in: container) }
+    func setEnabledSet(_ names: Set<String>, in container: URL) { CrowMods.setEnabledSet(names, in: container) }
 }

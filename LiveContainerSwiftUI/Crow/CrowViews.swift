@@ -575,6 +575,7 @@ struct CrowAppPage: View {
     @State private var expanded = false
     @State private var favorites = CrowFavorites.load()
     @State private var sharing = false
+    @State private var showMods = false
     @State private var errorText: String?
     @StateObject private var uninstallAlert = YesNoHelper()
     @StateObject private var deleteDataAlert = YesNoHelper()
@@ -964,10 +965,21 @@ struct CrowAppPage: View {
     }
 
     private var playButton: some View {
-        Button { play() } label: { Label("Play", systemImage: "play.fill") }
-            .buttonStyle(CrowButton(kind: .play))
-            // launching replaces this process and would kill a running install
-            .disabled(store.installing || sync.play != nil)
+        HStack(spacing: 10) {
+            Button { play() } label: { Label("Play", systemImage: "play.fill") }
+                .buttonStyle(CrowButton(kind: .play))
+                // launching replaces this process and would kill a running install
+                .disabled(store.installing || sync.play != nil)
+            if lc != nil && CrowMods.supportsMods(lc, name: item.name) {
+                Button { showMods = true } label: { Image(systemName: "puzzlepiece.extension").frame(height: 52) }
+                    .buttonStyle(CrowButton(kind: .outline))
+                    .frame(width: 52)
+                    .accessibilityLabel("Mods")
+                    .sheet(isPresented: $showMods) {
+                        CrowModsView(appName: item.name, container: lc?.uiSelectedContainer?.containerURL)
+                    }
+            }
+        }
     }
 
     private func install(_ app: CrowAppEntry) {

@@ -329,6 +329,69 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
     return nil;
 }
 
+// Crow playtime. Each active period of the guest is one record crow.session.<id> = {start, lastBeat, ended}
+// in the shared defaults; lastBeat is refreshed every 60s, so a crash loses at most ~60s. Starting a new
+// period first adds a leftover record's (lastBeat - start) to crow.pending.<id>; Crow folds both into
+// crowPlaySeconds (CrowStore.foldPlaytime) and skips records that are still live. All on the main queue.
+static NSTimer* crowPlaytimeTimer = nil;
+
+static void crowPlaytimeWrite(BOOL newPeriod, BOOL ended) {
+    NSUserDefaults* ud = NSUserDefaults.lcSharedDefaults;
+    NSString* appId = lcGuestAppId;
+    if(!ud || !appId) return;
+    NSString* sessionKey = [@"crow.session." stringByAppendingString:appId];
+    NSNumber* now = @(NSDate.date.timeIntervalSince1970);
+    NSDictionary* session = [ud dictionaryForKey:sessionKey];
+    NSNumber* start = session[@"start"];
+    NSNumber* lastBeat = session[@"lastBeat"];
+    BOOL valid = [start isKindOfClass:NSNumber.class] && [lastBeat isKindOfClass:NSNumber.class];
+    if(newPeriod && valid) {
+        double played = lastBeat.doubleValue - start.doubleValue;
+        if(isfinite(played) && played > 0) {
+            NSString* pendingKey = [@"crow.pending." stringByAppendingString:appId];
+            // same 24h clamp as CrowSyncCore foldSession
+            [ud setDouble:[ud doubleForKey:pendingKey] + MIN(played, 86400) forKey:pendingKey];
+        }
+    }
+    // a record that vanished mid-period was folded by Crow (multitask): restart it at now
+    if(newPeriod || !valid) start = now;
+    [ud setObject:@{@"start": start, @"lastBeat": now, @"ended": @(ended)} forKey:sessionKey];
+}
+
+static void crowPlaytimeBecameActive(void) {
+    if(crowPlaytimeTimer) return;
+    crowPlaytimeWrite(YES, NO);
+    crowPlaytimeTimer = [NSTimer timerWithTimeInterval:60 repeats:YES block:^(NSTimer* timer) {
+        crowPlaytimeWrite(NO, NO);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:crowPlaytimeTimer forMode:NSRunLoopCommonModes];
+}
+
+static void crowPlaytimeResignedActive(void) {
+    if(!crowPlaytimeTimer) return;
+    [crowPlaytimeTimer invalidate];
+    crowPlaytimeTimer = nil;
+    crowPlaytimeWrite(NO, YES);
+}
+
+static void initCrowPlaytime(void) {
+    if(isSideStore || !lcGuestAppId) return;
+    NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+    // LiveProcess gets the NSExtensionHost ones (see Dead10ccFix); duplicates are no-ops
+    for(NSString* name in @[@"UIApplicationDidBecomeActiveNotification", NSExtensionHostDidBecomeActiveNotification]) {
+        [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
+            crowPlaytimeBecameActive();
+        }];
+    }
+    for(NSString* name in @[@"UIApplicationWillResignActiveNotification", @"UIApplicationDidEnterBackgroundNotification",
+                            @"UIApplicationWillTerminateNotification", NSExtensionHostWillResignActiveNotification,
+                            NSExtensionHostDidEnterBackgroundNotification]) {
+        [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
+            crowPlaytimeResignedActive();
+        }];
+    }
+}
+
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
@@ -600,6 +663,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         NSFMGuestHooksInit();
         initDead10ccFix();
     }
+    initCrowPlaytime();
     if(isLiveProcess) {
         NSURLSCGuestHooksInit();
     }

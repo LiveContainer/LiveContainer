@@ -843,6 +843,33 @@
     [self save];
 }
 
+- (double)crowPlaySeconds {
+    return [_info[@"crowPlaySeconds"] doubleValue];
+}
+
+- (void)setCrowPlaySeconds:(double)crowPlaySeconds {
+    _info[@"crowPlaySeconds"] = @(crowPlaySeconds);
+    [self save];
+}
+
+- (NSInteger)crowLaunchCount {
+    return [_info[@"crowLaunchCount"] integerValue];
+}
+
+- (void)setCrowLaunchCount:(NSInteger)crowLaunchCount {
+    _info[@"crowLaunchCount"] = @(crowLaunchCount);
+    [self save];
+}
+
+- (NSDate*)crowLastPlayed {
+    return _info[@"crowLastPlayed"];
+}
+
+- (void)setCrowLastPlayed:(NSDate*)crowLastPlayed {
+    _info[@"crowLastPlayed"] = crowLastPlayed;
+    [self save];
+}
+
 - (NSDate*)installationDate {
     return _info[@"installationDate"];
 }

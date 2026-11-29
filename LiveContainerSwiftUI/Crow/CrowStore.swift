@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import SwiftUI
+import CrowSyncCore
 
 struct CrowManifest: Codable {
     var schema: Int
@@ -150,6 +151,30 @@ final class CrowStore: ObservableObject {
         // respect LC's strict hiding: locked hidden apps stay invisible (LC can't launch them by name either)
         let showHidden = !LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") || model.isHiddenAppUnlocked
         return (model.apps + (showHidden ? model.hiddenApps : [])).first { $0.appInfo.bundleIdentifier() == app.bundleID }
+    }
+
+    /// Adds finished guest sessions (written by the heartbeat in LCBootstrap.m) to each app's crowPlaySeconds.
+    /// Records the guest may still be writing (multitask) are left for a later fold.
+    func foldPlaytime() {
+        let defaults = LCUtils.appGroupUserDefault
+        let now = Date().timeIntervalSince1970
+        for lc in model.apps + model.hiddenApps {
+            guard let id = lc.appInfo.bundleIdentifier() else { continue }
+            let sessionKey = "crow.session.\(id)"
+            let pendingKey = "crow.pending.\(id)"
+            let session = defaults.dictionary(forKey: sessionKey)
+            let extra = defaults.double(forKey: pendingKey)
+            guard session != nil || defaults.object(forKey: pendingKey) != nil else { continue }
+            var played = extra.isFinite && extra > 0 ? extra : 0
+            if let session {
+                let lastBeat = session["lastBeat"] as? Double ?? .nan
+                if isSessionLive(lastBeat: lastBeat, ended: session["ended"] as? Bool ?? false, now: now) { continue }
+                played += foldSession(start: session["start"] as? Double ?? .nan, lastBeat: lastBeat)
+            }
+            if played > 0 { lc.appInfo.crowPlaySeconds += played }
+            defaults.removeObject(forKey: sessionKey)
+            defaults.removeObject(forKey: pendingKey)
+        }
     }
 
     /// Highest of: CFBundleVersion / CFBundleShortVersionString ("0.2.0.95" -> 95) and the build Crow recorded installing.

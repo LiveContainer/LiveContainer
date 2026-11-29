@@ -344,6 +344,12 @@ class LCAppModel: ObservableObject, Hashable {
         }
         UserDefaults.standard.set(uiSelectedContainer?.folderName, forKey: "selectedContainer")
         
+        // Crow: count the launch now, the non-multitask launch below kills this process
+        if !(appInfo is BuiltInSideStoreAppInfo) {
+            appInfo.crowLaunchCount += 1
+            appInfo.crowLastPlayed = Date()
+        }
+        
         var jitNeeded = appInfo.isJITNeeded || appInfo.is32bit
         if let forceJIT {
             jitNeeded = forceJIT
@@ -582,6 +588,9 @@ class LCAppModel: ObservableObject, Hashable {
         toAppInfo.classicMode = fromApp.appInfo.classicMode
         
         toAppInfo.lastLaunched = fromApp.appInfo.lastLaunched
+        toAppInfo.crowPlaySeconds = fromApp.appInfo.crowPlaySeconds
+        toAppInfo.crowLaunchCount = fromApp.appInfo.crowLaunchCount
+        toAppInfo.crowLastPlayed = fromApp.appInfo.crowLastPlayed
         
         toAppInfo.autoSaveDisabled = false
         toAppInfo.save()

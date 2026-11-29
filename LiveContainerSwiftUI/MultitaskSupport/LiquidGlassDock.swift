@@ -5,8 +5,9 @@
 //  The virtual-window multitask dock drawn as Liquid Glass side keys, ported
 //  from Andarium's side keys (Kernarium: Andarium/Shared/SideKeys.swift).
 //
-//  Closed, the dock is a pair of slim glass keys on the screen edge. Tapped,
-//  they swell in place into a small glass group: Close and Minimize All on
+//  Closed, the dock is a pair of slim glass keys on the screen edge, as tall
+//  and as far apart as the open Close and Minimize All keys. Tapped, they
+//  widen in place into those keys, part of a small glass group: Close and Minimize All on
 //  the edge, the running apps in the column beside them. A drag moves the
 //  closed keys up and down the edge and across to the other edge. While the
 //  keys are open, a touch anywhere else reaches the app under it as it would
@@ -302,12 +303,16 @@ enum GlassDockMetrics {
     /// The margin the open group keeps from the top and bottom.
     static let openMargin: CGFloat = 20
     static let iconSize: CGFloat = 38
-    /// The closed keys' frame and inset from the edge.
-    static let closedSize = CGSize(width: 36, height: 124)
-    static let closedInset: CGFloat = 18
-    static let closedMargin: CGFloat = 70
     /// The edge column: Close above Minimize All.
     static var controlColumnHeight: CGFloat { keyHeight * 2 + rowGap }
+    /// A closed key: as tall as an open key, slim. The closed pair stands
+    /// where the edge column stands open, so opening only widens the keys.
+    static let closedKeyWidth: CGFloat = 14
+    /// The closed keys' touch area and inset from the edge.
+    static var closedSize: CGSize { CGSize(width: 36, height: controlColumnHeight) }
+    static let closedInset: CGFloat = 18
+    /// The least distance from the closed keys' centre to the top or bottom.
+    static var closedMargin: CGFloat { controlColumnHeight / 2 + openMargin }
 
     static func appsHeight(count: Int) -> CGFloat {
         guard count > 0 else { return 0 }
@@ -349,8 +354,11 @@ struct LiquidGlassDockView: View {
         let maxAppsHeight = max(GlassDockMetrics.keyHeight, size.height - GlassDockMetrics.openMargin * 2)
         let appsHeight = min(naturalAppsHeight, maxAppsHeight)
         let groupHeight = max(GlassDockMetrics.controlColumnHeight, appsHeight)
+        // The edge column opens where the closed keys are: the group's top is
+        // the column's top (the columns are top-aligned), kept on screen.
         let half = groupHeight / 2 + GlassDockMetrics.openMargin
-        let openY = min(max(half, size.height * glass.fraction), max(half, size.height - half))
+        let alignedY = closedY - GlassDockMetrics.controlColumnHeight / 2 + groupHeight / 2
+        let openY = min(max(half, alignedY), max(half, size.height - half))
         let hasApps = !dock.apps.isEmpty
         let groupWidth: CGFloat = hasApps
             ? GlassDockMetrics.width * 2 + GlassDockMetrics.columnGap
@@ -518,21 +526,24 @@ private struct GlassDockKeysFrameKey: PreferenceKey {
     }
 }
 
-/// The closed keys: a short and a longer glass key on the screen edge, as
-/// Andarium's Power and volume rocker.
+/// The closed keys: two slim Liquid Glass keys on the screen edge, each as
+/// tall as the open key it widens into (Close above Minimize All).
 @available(iOS 16.0, *)
 struct ClosedGlassDockKeys: View {
     let space: Namespace.ID
     let leading: Bool
 
     var body: some View {
-        VStack(spacing: 6) {
-            key(height: 30)
-                .matchedGeometryEffect(id: "power", in: space)
-            key(height: 58)
-                .matchedGeometryEffect(id: "rocker", in: space)
+        LCDockGlassGroup(spacing: 4) {
+            VStack(spacing: GlassDockMetrics.rowGap) {
+                key
+                    .matchedGeometryEffect(id: "power", in: space)
+                key
+                    .matchedGeometryEffect(id: "rocker", in: space)
+            }
         }
-        .padding(leading ? .leading : .trailing, 3)
+        // As far from the edge as the open keys: opening only widens them inward.
+        .padding(leading ? .leading : .trailing, GlassDockMetrics.edgeGap)
         .frame(width: GlassDockMetrics.closedSize.width, height: GlassDockMetrics.closedSize.height,
                alignment: leading ? .leading : .trailing)
         .contentShape(Rectangle())
@@ -543,19 +554,11 @@ struct ClosedGlassDockKeys: View {
         .accessibilityIdentifier("glass-dock-keys")
     }
 
-    @ViewBuilder
-    private func key(height: CGFloat) -> some View {
-        let capsule = Capsule()
-            .fill(.white.opacity(0.9))
-            .frame(width: 9, height: height)
-        Group {
-            if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-                capsule.glassEffect(.regular, in: .capsule)
-            } else {
-                capsule
-            }
-        }
-        .shadow(color: .black.opacity(0.35), radius: 3, x: leading ? 1 : -1)
+    /// The same glass as the open keys, with nothing on it.
+    private var key: some View {
+        Color.clear
+            .frame(width: GlassDockMetrics.closedKeyWidth, height: GlassDockMetrics.keyHeight)
+            .lcDockGlass(Capsule())
     }
 }
 

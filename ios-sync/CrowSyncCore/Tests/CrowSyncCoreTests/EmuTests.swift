@@ -9,6 +9,8 @@ final class EmuTests: XCTestCase {
             XCTAssertEqual(button.rawValue, 1 << UInt32(bit))
         }
         XCTAssertEqual(([.a, .start, .l] as CrowEmuButtons).rawValue, 0b10_0000_1001)
+        XCTAssertEqual(CrowEmuButtons.x.rawValue, 1 << 10)
+        XCTAssertEqual(CrowEmuButtons.y.rawValue, 1 << 11)
     }
 
     func testDpadDeadzoneAndCardinals() {
@@ -30,8 +32,31 @@ final class EmuTests: XCTestCase {
         XCTAssertEqual(CrowEmuSystem(fileName: "EMERALD.GBA"), .gba)
         XCTAssertEqual(CrowEmuSystem(fileName: "red.gb"), .gb)
         XCTAssertEqual(CrowEmuSystem(fileName: "crystal.gbc"), .gbc)
+        let extensions: [(CrowEmuSystem, [String])] = [
+            (.gba, ["gba", "agb"]), (.gb, ["gb", "dmg"]), (.gbc, ["gbc", "cgb"]),
+            (.nes, ["nes"]), (.snes, ["sfc", "smc"]), (.n64, ["n64", "z64", "v64"]), (.nds, ["nds"])
+        ]
+        for (system, suffixes) in extensions {
+            for suffix in suffixes {
+                XCTAssertEqual(CrowEmuSystem(fileName: "game.\(suffix)"), system)
+                XCTAssertEqual(CrowEmuSystem(fileName: "game.\(suffix.uppercased())"), system)
+            }
+        }
         XCTAssertNil(CrowEmuSystem(fileName: "game.zip"))
         XCTAssertNil(CrowEmuSystem(fileName: "noext"))
+    }
+
+    func testSystemFrameRatesAndRawValues() {
+        let systems: [(CrowEmuSystem, String, Double)] = [
+            (.gba, "gba", 59.7275), (.gb, "gb", 59.7275), (.gbc, "gbc", 59.7275),
+            (.nes, "nes", 60.0988), (.snes, "snes", 60.0988), (.n64, "n64", 60.0), (.nds, "nds", 59.8261)
+        ]
+        for (system, rawValue, frameRate) in systems {
+            XCTAssertEqual(system.rawValue, rawValue)
+            XCTAssertEqual(CrowEmuSystem(rawValue: rawValue), system)
+            XCTAssertEqual(system.frameRate, frameRate, accuracy: 0.000001)
+        }
+        XCTAssertNil(CrowEmuSystem(rawValue: "unknown"))
     }
 
     func testRingWrapsAndKeepsOrder() {

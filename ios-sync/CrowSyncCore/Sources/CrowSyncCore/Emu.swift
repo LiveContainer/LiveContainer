@@ -18,6 +18,8 @@ public struct CrowEmuButtons: OptionSet, Hashable, Sendable {
     public static let down = CrowEmuButtons(rawValue: 1 << 7)
     public static let r = CrowEmuButtons(rawValue: 1 << 8)
     public static let l = CrowEmuButtons(rawValue: 1 << 9)
+    public static let x = CrowEmuButtons(rawValue: 1 << 10)
+    public static let y = CrowEmuButtons(rawValue: 1 << 11)
 
     /// 8-way D-pad from a stick or touch vector (x right, y UP). Inside the deadzone nothing is pressed.
     /// A direction counts when its component passes sin(22.5°) of the length, which splits the circle into 8 equal sectors.
@@ -34,21 +36,32 @@ public struct CrowEmuButtons: OptionSet, Hashable, Sendable {
     }
 }
 
-/// Which handheld a ROM is for, from its file extension.
+/// Which system a ROM is for, from its file extension.
 public enum CrowEmuSystem: String, Sendable {
-    case gba, gb, gbc
+    case gba, gb, gbc, nes, snes, n64, nds
 
     public init?(fileName: String) {
         switch (fileName as NSString).pathExtension.lowercased() {
         case "gba", "agb": self = .gba
         case "gb", "dmg": self = .gb
         case "gbc", "cgb": self = .gbc
+        case "nes": self = .nes
+        case "sfc", "smc": self = .snes
+        case "n64", "z64", "v64": self = .n64
+        case "nds": self = .nds
         default: return nil
         }
     }
 
-    /// Frames per second of the real hardware (GBA 16777216 Hz / 280896 cycles; GB 4194304 / 70224, the same value).
-    public var frameRate: Double { 59.7275 }
+    /// Frames per second of the real hardware (GBA 16777216 Hz / 280896 cycles; GB 4194304 / 70224).
+    public var frameRate: Double {
+        switch self {
+        case .gba, .gb, .gbc: return 59.7275
+        case .nes, .snes: return 60.0988
+        case .n64: return 60.0
+        case .nds: return 59.8261
+        }
+    }
 }
 
 /// Fixed-size FIFO of interleaved Int16 audio samples between the emulation loop (writer) and the audio render thread (reader).

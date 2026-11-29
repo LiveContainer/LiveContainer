@@ -4,8 +4,20 @@ import SwiftUI
 import UIKit
 import CrowSyncCore
 
-/// Core used by the Play action. Return CrowTestPatternCore() to check the host without mGBA.
-func crowMakeEmuCore() -> CrowEmuCore { CrowMGBACore() }
+/// Core used by the Play action. GB/GBC/GBA always use the existing mGBA path.
+func crowMakeEmuCore(for system: CrowEmuSystem) throws -> CrowEmuCore {
+    switch system {
+    case .gba, .gb, .gbc: return CrowMGBACore()
+    case .nes, .snes:
+        guard let core = CrowRetroRegistry.core(for: system) else {
+            throw CrowEmuError.failed("This system isn't available in this build")
+        }
+        return core
+    case .n64, .nds:
+        // TODO: N64 needs an analog stick and C buttons; DS needs two screens and touch input.
+        throw CrowEmuError.failed("N64 and DS playback is not supported yet.")
+    }
+}
 
 // MARK: - Session (emulation loop, saves, input)
 
@@ -22,11 +34,10 @@ final class CrowEmuSession: ObservableObject {
         }
     }
 
-    private let core: CrowEmuCore
+    private var core: CrowEmuCore?
     private let ring = CrowAudioRing(capacity: 48000 / 10 * 2) // ~100 ms of stereo
     private var audio: CrowEmuAudio?
     private var link: CADisplayLink?
-    private var loaded = false
     private var lastTick: CFTimeInterval = 0
     private var accumulator: CFTimeInterval = 0
     private var lastFlush: CFTimeInterval = 0
@@ -35,14 +46,14 @@ final class CrowEmuSession: ObservableObject {
 
     init(game: CrowEmuGame) {
         self.game = game
-        core = crowMakeEmuCore()
         frameDuration = 1 / game.system.frameRate
         integerScale = UserDefaults.standard.bool(forKey: "crow.emu.integerScale")
         screenView.integerScale = integerScale
         do {
+            let core = try crowMakeEmuCore(for: game.system)
             try FileManager.default.createDirectory(at: CrowEmuStorage.savesDir, withIntermediateDirectories: true)
             try core.load(romURL: game.romURL, batterySaveURL: game.batteryURL)
-            loaded = true
+            self.core = core
         } catch {
             errorText = error.localizedDescription
         }
@@ -51,7 +62,7 @@ final class CrowEmuSession: ObservableObject {
     // MARK: Loop
 
     func start() {
-        guard loaded, link == nil else { return }
+        guard let core, link == nil else { return }
         audio = CrowEmuAudio(ring: ring, sampleRate: core.audioSampleRate)
         audio?.start()
         lastTick = 0
@@ -70,17 +81,18 @@ final class CrowEmuSession: ObservableObject {
         audio?.stop()
         audio = nil
         ring.clear()
-        if loaded { core.flushBatterySave() }
+        core?.flushBatterySave()
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
+        guard let core else { return }
         let now = link.timestamp
         if lastTick == 0 { lastTick = now }
         accumulator += min(now - lastTick, 0.25)
         lastTick = now
         var ran = 0
         while accumulator >= frameDuration && ran < 3 {
-            core.setInput(touchButtons.union(CrowEmuSession.padButtons()))
+            core.setInput(touchButtons.union(CrowEmuSession.padButtons(for: game.system)))
             core.runFrame()
             core.drainAudio(into: ring)
             accumulator -= frameDuration
@@ -95,6 +107,7 @@ final class CrowEmuSession: ObservableObject {
     }
 
     private func present() {
+        guard let core else { return }
         let frame = core.videoFrame
         guard let data = CFDataCreate(nil, frame.pixels.assumingMemoryBound(to: UInt8.self), frame.bytesPerRow * frame.height),
               let provider = CGDataProvider(data: data),
@@ -125,12 +138,16 @@ final class CrowEmuSession: ObservableObject {
     }
 
     /// Bluetooth pads, read every frame. Face buttons go by position: the right one is GBA A, the bottom one is GBA B.
-    private static func padButtons() -> CrowEmuButtons {
+    private static func padButtons(for system: CrowEmuSystem) -> CrowEmuButtons {
         var out: CrowEmuButtons = []
         for controller in GCController.controllers() {
             guard let pad = controller.extendedGamepad else { continue }
             if pad.buttonB.isPressed { out.insert(.a) }
             if pad.buttonA.isPressed { out.insert(.b) }
+            if system == .snes {
+                if pad.buttonY.isPressed { out.insert(.x) }
+                if pad.buttonX.isPressed { out.insert(.y) }
+            }
             if pad.leftShoulder.isPressed || pad.leftTrigger.isPressed { out.insert(.l) }
             if pad.rightShoulder.isPressed || pad.rightTrigger.isPressed { out.insert(.r) }
             if pad.buttonMenu.isPressed { out.insert(.start) }
@@ -148,6 +165,7 @@ final class CrowEmuSession: ObservableObject {
 
     func saveState() {
         do {
+            guard let core else { throw CrowEmuError.failed("No game is running.") }
             let data = try core.saveState()
             try FileManager.default.createDirectory(at: CrowEmuStorage.savesDir, withIntermediateDirectories: true)
             try data.write(to: game.stateURL, options: .atomic)
@@ -159,6 +177,7 @@ final class CrowEmuSession: ObservableObject {
 
     func loadState() {
         do {
+            guard let core else { throw CrowEmuError.failed("No game is running.") }
             try core.loadState(Data(contentsOf: game.stateURL))
             show("State loaded")
         } catch {
@@ -167,6 +186,7 @@ final class CrowEmuSession: ObservableObject {
     }
 
     func reset() {
+        guard let core else { return }
         core.reset()
         show("Reset")
     }
@@ -302,7 +322,12 @@ struct CrowEmuView: View {
             let landscape = geo.size.width > geo.size.height
             ZStack(alignment: .top) {
                 Color.black.ignoresSafeArea()
-                if landscape {
+                if session.game.system == .n64 || session.game.system == .nds {
+                    Text("N64 and DS playback is not supported yet.")
+                        .foregroundColor(.crowTextPrimary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding()
+                } else if landscape {
                     HStack(spacing: 12) {
                         leftCluster
                         CrowEmuScreen(view: session.screenView)
@@ -384,15 +409,25 @@ struct CrowEmuView: View {
 
     private var leftCluster: some View {
         VStack(spacing: 18) {
-            CrowPadButton(title: "L", button: .l, session: session, size: CGSize(width: 76, height: 44), accessibility: "L shoulder")
+            if session.game.system != .nes {
+                CrowPadButton(title: "L", button: .l, session: session, size: CGSize(width: 76, height: 44), accessibility: "L shoulder")
+            }
             CrowDpad(session: session)
             CrowPadButton(title: "SELECT", button: .select, session: session, size: CGSize(width: 76, height: 44), accessibility: "Select")
         }
     }
 
     private var rightCluster: some View {
-        VStack(spacing: 18) {
-            CrowPadButton(title: "R", button: .r, session: session, size: CGSize(width: 76, height: 44), accessibility: "R shoulder")
+        VStack(spacing: session.game.system == .snes ? 8 : 18) {
+            if session.game.system != .nes {
+                CrowPadButton(title: "R", button: .r, session: session, size: CGSize(width: 76, height: 44), accessibility: "R shoulder")
+            }
+            if session.game.system == .snes {
+                HStack(spacing: 14) {
+                    CrowPadButton(title: "Y", button: .y, session: session, size: CGSize(width: 64, height: 64), accessibility: "Y")
+                    CrowPadButton(title: "X", button: .x, session: session, size: CGSize(width: 64, height: 64), accessibility: "X")
+                }
+            }
             HStack(spacing: 14) {
                 CrowPadButton(title: "B", button: .b, session: session, size: CGSize(width: 64, height: 64), accessibility: "B").padding(.top, 36)
                 CrowPadButton(title: "A", button: .a, session: session, size: CGSize(width: 64, height: 64), accessibility: "A")

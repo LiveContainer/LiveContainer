@@ -36,7 +36,7 @@ enum CrowEmuError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notARom: return "This file is not a Game Boy or Game Boy Advance ROM."
+        case .notARom: return "This file is not a supported ROM."
         case .failed(let what): return what
         }
     }

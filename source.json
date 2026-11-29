@@ -19,12 +19,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "3.8.14.47",
-          "date": "2026-11-29T00:10:12Z",
-          "size": 5624778,
+          "version": "3.8.14.51",
+          "date": "2026-11-29T19:39:13Z",
+          "size": 5629596,
           "minOSVersion": "16.0",
           "downloadURL": "https://github.com/Worrcc/crow-lc/releases/download/latest/Crow.ipa",
-          "localizedDescription": "Build 3.8.14.47"
+          "localizedDescription": "Build 3.8.14.51"
         }
       ],
       "appPermissions": {

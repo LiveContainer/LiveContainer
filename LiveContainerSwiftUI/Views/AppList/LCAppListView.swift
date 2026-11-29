@@ -598,6 +598,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 Task { await installFromUrl(urlStr: installUrl.absoluteString) }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.CrowPickIPANotification)) { _ in
+            if sharedModel.multiLCStatus != 2 && !installprogressVisible {
+                choosingIPA = true
+            }
+        }
         .searchable(text: $searchContext.query)
 
     }

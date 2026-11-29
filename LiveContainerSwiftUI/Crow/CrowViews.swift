@@ -667,6 +667,7 @@ struct CrowAppPage: View {
                 stats
 
                 syncAndContainer
+                if let lc { CrowProfilesCard(model: lc) }
 
                 if let app {
                     VStack(alignment: .leading, spacing: 12) {

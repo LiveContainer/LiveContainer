@@ -44,61 +44,65 @@ struct CrowRadialAction: Identifiable {
     let run: () -> Void
 }
 
-/// Dimmed overlay with round actions branching out of the pressed app's icon. Fills the screen, so local == global coordinates.
+/// Dimmed overlay with the pressed icon left lit; round actions pop out of the icon and fan to its right. Fills the screen, so local == global coordinates.
 struct CrowRadialMenu: View {
     let anchor: CGRect
     let actions: [CrowRadialAction]
     let dismiss: () -> Void
     @State private var shown = false
 
-    private let radius: CGFloat = 92
-    private let step = 45.0 // degrees between actions
+    private let radius: CGFloat = 84
+    private let step = 38.0 // degrees between actions
+    private let iconSize: CGFloat = 58
 
     var body: some View {
         GeometryReader { geo in
-            // the row's icon: 16pt card padding + half of the ~68pt icon
-            let origin = CGPoint(x: anchor.minX + 50,
-                                 y: min(max(anchor.midY, 170), geo.size.height - 250))
+            // the row's icon centre; y clamped so the whole fan stays on screen
+            let origin = CGPoint(x: anchor.minX + 45,
+                                 y: min(max(anchor.midY, 150), geo.size.height - 230))
+            let hole = CGRect(x: origin.x - iconSize / 2, y: origin.y - iconSize / 2, width: iconSize, height: iconSize)
             let n = Double(actions.count)
             ZStack {
-                Color.black.opacity(0.55).ignoresSafeArea()
-                    .onTapGesture { dismiss() }
+                // dim everything except the icon
+                Path { p in
+                    p.addRect(CGRect(origin: .zero, size: geo.size).insetBy(dx: -50, dy: -200))
+                    p.addRoundedRect(in: hole, cornerSize: CGSize(width: 13, height: 13))
+                }
+                .fill(Color.black.opacity(0.6), style: FillStyle(eoFill: true))
+                .contentShape(Rectangle())
+                .onTapGesture { dismiss() }
+
                 ForEach(Array(actions.enumerated()), id: \.element.id) { i, a in
-                    // fan opens to the right of the icon, centred on the horizontal
-                    let angle = ((Double(i) - (n - 1) / 2) * step + 10) * .pi / 180
-                    let end = CGPoint(x: origin.x + CGFloat(cos(angle)) * radius * (shown ? 1 : 0.2),
-                                      y: origin.y + CGFloat(sin(angle)) * radius * (shown ? 1 : 0.2))
-                    Path { p in p.move(to: origin); p.addLine(to: end) }
-                        .stroke(Color.white.opacity(shown ? 0.22 : 0), lineWidth: 1.5)
+                    let angle = (Double(i) - (n - 1) / 2) * step * .pi / 180
+                    let end = CGPoint(x: origin.x + CGFloat(cos(angle)) * radius,
+                                      y: origin.y + CGFloat(sin(angle)) * radius)
                     Button {
                         dismiss()
                         a.run()
                     } label: {
-                        VStack(spacing: 5) {
+                        VStack(spacing: 4) {
                             Image(systemName: a.symbol)
-                                .font(.system(size: 22, weight: .medium))
+                                .font(.system(size: 20, weight: .medium))
                                 .foregroundColor(a.tint)
                                 .frame(width: 46, height: 46)
                                 .background(Circle().fill(Color.crowCard))
                                 .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
                             Text(a.label)
-                                .font(.crowBody(12, weight: .semibold, relativeTo: .caption))
+                                .font(.crowBody(11, weight: .semibold, relativeTo: .caption))
                                 .foregroundColor(.crowTextPrimary)
                         }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(a.label)
-                    .position(end)
+                    .scaleEffect(shown ? 1 : 0.3)
                     .opacity(shown ? 1 : 0)
+                    .position(shown ? end : origin)
+                    .animation(.spring(response: 0.32, dampingFraction: 0.72).delay(Double(i) * 0.025), value: shown)
                 }
-                Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 2)
-                    .frame(width: 76, height: 76)
-                    .position(origin)
-                    .allowsHitTesting(false)
             }
         }
         .ignoresSafeArea()
-        .onAppear { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { shown = true } }
+        .onAppear { shown = true }
         .accessibilityAddTraits(.isModal)
     }
 }

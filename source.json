@@ -19,20 +19,12 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "3.8.14.43",
-          "date": "2026-11-28T08:06:11Z",
-          "size": 5571039,
-          "minOSVersion": "16.0",
-          "downloadURL": "https://github.com/Worrcc/crow-lc/releases/download/crow-wifi-3.8.14.43/Crow.ipa",
-          "localizedDescription": "Pair Crow with a Linux PC to sync saves over Wi-Fi."
-        },
-        {
-          "version": "3.8.14.35",
-          "date": "2026-11-28T05:18:39Z",
-          "size": 5619969,
+          "version": "3.8.14.47",
+          "date": "2026-11-29T00:10:12Z",
+          "size": 5624778,
           "minOSVersion": "16.0",
           "downloadURL": "https://github.com/Worrcc/crow-lc/releases/download/latest/Crow.ipa",
-          "localizedDescription": "Build 3.8.14.35"
+          "localizedDescription": "Build 3.8.14.47"
         }
       ],
       "appPermissions": {

@@ -113,7 +113,6 @@ struct CrowLibraryView: View {
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @ObservedObject private var sync = CrowSync.shared
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showSettings = false
     @State private var showDownloads = false
     @State private var confirming: CrowAppEntry?
     @AppStorage("crow.librarySort") private var sortRaw = CrowLibrarySort.recentlyPlayed.rawValue
@@ -162,10 +161,6 @@ struct CrowLibraryView: View {
         // on the NavigationView so it stays above the tab bar on pushed pages too
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CrowDownloadBar(store: store) { showDownloads = true }
-        }
-        .sheet(isPresented: $showSettings) {
-            CrowSettingsView(store: store)
-                .environment(\.colorScheme, .dark)
         }
         .sheet(item: $confirming) { app in
             CrowInstallSheet(app: app, store: store, downloadHelper: downloadHelper)
@@ -317,7 +312,7 @@ struct CrowLibraryView: View {
                         Button("Try again") { Task { await store.refresh() } }
                             .buttonStyle(CrowButton(kind: .install, compact: true))
                     }
-                    Button("Settings") { showSettings = true }
+                    Button("Settings") { sharedModel.selectedTab = .settings }
                         .buttonStyle(CrowButton(kind: .outline, compact: true))
                 }
                 .padding(.top, 4)
@@ -328,12 +323,6 @@ struct CrowLibraryView: View {
     }
 
     private func roundIcon(_ symbol: String) -> some View { crowRoundIcon(symbol) }
-
-    private func roundButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { roundIcon(symbol) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-    }
 
     private var sortMenu: some View {
         Menu {
@@ -356,10 +345,22 @@ struct CrowLibraryView: View {
             }
             Spacer(minLength: 8)
             sortMenu
-            // + goes to the Sources tab, where sources are added; the gear keeps Crow Settings reachable
-            roundButton("plus", label: "Add a source") { sharedModel.selectedTab = .sources }
-            roundButton("gearshape", label: "Crow Settings") { showSettings = true }
+            // Settings is a tab now, so no gear here
+            if sharedModel.multiLCStatus != 2 {
+                addMenu
+            }
         }
+    }
+
+    /// Add a source (Sources tab) or install an IPA with LC's own picker and install path.
+    private var addMenu: some View {
+        Menu {
+            Button { sharedModel.selectedTab = .sources } label: { Label("Add a source", systemImage: "tray") }
+            Button {
+                NotificationCenter.default.post(name: NSNotification.CrowPickIPANotification, object: nil)
+            } label: { Label("Install IPA from file", systemImage: "doc.badge.plus") }
+        } label: { roundIcon("plus") }
+        .accessibilityLabel("Add")
     }
 
     private var footer: some View {
@@ -1232,7 +1233,8 @@ struct CrowSettingsView: View {
     @ObservedObject var store: CrowStore
     @ObservedObject private var sync = CrowSync.shared
     @AppStorage(CrowDefaults.manifestKey) private var manifestURL = CrowDefaults.manifestURL
-    @Environment(\.presentationMode) private var presentationMode
+    @EnvironmentObject private var sharedModel: SharedModel
+    @State private var showLCSettings = false
 
     private var versionText: String {
         let info = Bundle.main.infoDictionary
@@ -1245,16 +1247,9 @@ struct CrowSettingsView: View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center) {
-                        Text("Crow Settings").font(.crowDisplay(24, relativeTo: .title2)).foregroundColor(.crowTextPrimary)
-                        Spacer()
-                        Button { presentationMode.wrappedValue.dismiss() } label: {
-                            Text("Done").font(.crowBody(17, weight: .semibold, relativeTo: .headline)).foregroundColor(.crowViolet)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                    .padding(.bottom, 4)
+                    // tab root now, so no Done button
+                    Text("Settings").font(.crowDisplay(34, relativeTo: .largeTitle)).foregroundColor(.crowTextPrimary)
+                        .padding(.bottom, 4)
 
                     CrowEyebrow("Manifest URL")
                     HStack(spacing: 8) {
@@ -1326,6 +1321,22 @@ struct CrowSettingsView: View {
                     .buttonStyle(.plain)
                     .crowSurfaceCard()
 
+                    // LiveContainer's own pages (they used to be the Settings and Tweaks tabs)
+                    CrowEyebrow("Advanced").padding(.top, 16)
+                    VStack(spacing: 0) {
+                        NavigationLink(destination: LCSettingsView().navigationBarHidden(false), isActive: $showLCSettings) {
+                            linkRow("Launch, containers & signing", systemImage: "chevron.right")
+                        }
+                        if sharedModel.multiLCStatus != 2 {
+                            CrowHairline().padding(.horizontal, 16)
+                            NavigationLink(destination: LCTweakFolderView(baseUrl: LCPath.tweakPath, isRoot: true).navigationBarHidden(false)) {
+                                linkRow("Tweaks", systemImage: "chevron.right")
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .crowSurfaceCard()
+
                     CrowEyebrow("About").padding(.top, 16)
                     HStack(alignment: .top, spacing: 14) {
                         CrowMarkView(size: 36) // mock: glyph ~64% of the tile
@@ -1367,6 +1378,14 @@ struct CrowSettingsView: View {
         }
         .navigationViewStyle(.stack)
         .tint(.crowViolet)
+        // a livecontainer://certificate link lands on this tab: open LC's page, whose onAppear consumes the link
+        .onAppear { openCertificateLink() }
+        .onChange(of: sharedModel.deepLink) { _ in openCertificateLink() }
+    }
+
+    private func openCertificateLink() {
+        guard sharedModel.selectedTab == .settings, sharedModel.deepLink?.host == "certificate" else { return }
+        DispatchQueue.main.async { showLCSettings = true }
     }
 
     private func linkRow(_ title: String, systemImage: String) -> some View {

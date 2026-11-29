@@ -19,6 +19,8 @@ struct LCTabView: View {
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
     @ObservedObject private var crowSync = CrowSync.shared
+    // Crow: the tab the bar shows; never .apps/.tweaks (no such tab, iOS 15 misbehaves on an unmatched tag)
+    @State private var shownTab: LCTabIdentifier = .crow
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
@@ -42,37 +44,42 @@ struct LCTabView: View {
     }
 
     var body: some View {
-        TabView(selection: $sharedModel.selectedTab) {
-            CrowLibraryView()
-                .tabItem {
-                    Label("Library", systemImage: "square.grid.2x2.fill")
-                }
-                .tag(LCTabIdentifier.crow)
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCSourcesView()
-                    .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "tray")
-                    }
-                    .tag(LCTabIdentifier.sources)
-            }
+        ZStack {
+            // Crow: LC's Apps list has no tab but stays mounted, invisible and behind the tab view, so Play,
+            // deep links, URL/IPA installs and its JIT/multitask prompts (it is every app's delegate) keep working
             LCAppListView()
-                .tabItem {
-                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up")
-                }
-                .tag(LCTabIdentifier.apps)
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCTweaksView()
-                    .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "slider.horizontal.3")
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            TabView(selection: Binding(get: { shownTab }, set: { tab in
+                shownTab = tab
+                sharedModel.selectedTab = tab
+            })) {
+                CrowLibraryView()
+                    .tabItem {
+                        Label("Library", systemImage: "square.grid.2x2.fill")
                     }
-                    .tag(LCTabIdentifier.tweaks)
-            }
-            
-            LCSettingsView()
-                .tabItem {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape")
+                    .tag(LCTabIdentifier.crow)
+                if DataManager.shared.model.multiLCStatus != 2 {
+                    LCSourcesView()
+                        .tabItem {
+                            Label("lc.tabView.sources".loc, systemImage: "tray")
+                        }
+                        .tag(LCTabIdentifier.sources)
                 }
-                .tag(LCTabIdentifier.settings)
+                // LC's settings and tweaks are under Settings > Advanced
+                CrowSettingsView(store: CrowStore.shared)
+                    .tabItem {
+                        Label("lc.tabView.settings".loc, systemImage: "gearshape")
+                    }
+                    .tag(LCTabIdentifier.settings)
+            }
+        }
+        .onChange(of: sharedModel.selectedTab) { tab in
+            // .apps/.tweaks have no tab: the bar keeps showing the last real tab while selectedTab routes to LC
+            if tab == .crow || tab == .sources || tab == .settings {
+                shownTab = tab
+            }
         }
         .preferredColorScheme(.dark)
         .overlay {
@@ -127,7 +134,7 @@ struct LCTabView: View {
             }
         }
         .task {
-            // Crow: Library is the default tab, but a pending LC web page only opens from the Apps tab
+            // Crow: a pending LC web page is opened by the hidden Apps list; the bar stays on Library
             if UserDefaults.standard.string(forKey: "webPageToOpen") != nil {
                 sharedModel.selectedTab = .apps
             }
@@ -150,6 +157,7 @@ struct LCTabView: View {
         }
     }
     
+    // Crow: .apps reaches the always-mounted hidden LCAppListView; .settings reaches LCSettingsView via Settings > Advanced
     func dispatchURL(url: URL) {
         repeat {
             if url.isFileURL {

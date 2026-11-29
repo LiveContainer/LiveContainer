@@ -79,8 +79,8 @@ struct LCSettingsView: View {
         _store = State(initialValue: LCUtils.store())
     }
     
+    // Crow: pushed from Settings > Advanced, so no NavigationView of its own (inner block keeps its old indent)
     var body: some View {
-        NavigationView {
             Form {
                 if sharedModel.multiLCStatus != 2 {
                     Section{
@@ -471,8 +471,6 @@ struct LCSettingsView: View {
                     certificateImportPasswordAlert.show = false
                 }
             )
-        }
-        .navigationViewStyle(StackNavigationViewStyle())
         .onAppear() {
             if !isViewAppeared {
                 guard sharedModel.selectedTab == .settings, let link = sharedModel.deepLink else { return }

@@ -306,6 +306,8 @@ struct JITStreamerEBMountResponse : Codable {
 
 extension NSNotification {
     static let InstallAppNotification = Notification.Name.init("InstallAppNotification")
+    // Crow: Library's "Install IPA from file" opens the hidden Apps list's IPA picker
+    static let CrowPickIPANotification = Notification.Name.init("CrowPickIPANotification")
 }
 
 public enum LCTabIdentifier: Hashable {

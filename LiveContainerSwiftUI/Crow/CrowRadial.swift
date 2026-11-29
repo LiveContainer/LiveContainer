@@ -44,31 +44,32 @@ struct CrowRadialAction: Identifiable {
     let run: () -> Void
 }
 
-/// Dimmed overlay with round actions fanned around the pressed row. Fills the screen, so local == global coordinates.
+/// Dimmed overlay with round actions branching out of the pressed app's icon. Fills the screen, so local == global coordinates.
 struct CrowRadialMenu: View {
-    let title: String
     let anchor: CGRect
     let actions: [CrowRadialAction]
     let dismiss: () -> Void
     @State private var shown = false
 
-    private let radius: CGFloat = 88
+    private let radius: CGFloat = 132
+    private let step = 42.0 // degrees between actions
 
     var body: some View {
         GeometryReader { geo in
-            let center = CGPoint(x: min(max(anchor.midX, 110), geo.size.width - 110),
-                                 y: min(max(anchor.midY, 160), geo.size.height - 240))
+            // the row's icon: 16pt card padding + half of the ~68pt icon
+            let origin = CGPoint(x: anchor.minX + 50,
+                                 y: min(max(anchor.midY, 170), geo.size.height - 250))
+            let n = Double(actions.count)
             ZStack {
                 Color.black.opacity(0.55).ignoresSafeArea()
                     .onTapGesture { dismiss() }
-                Text(title)
-                    .font(.crowBody(15, weight: .semibold, relativeTo: .headline))
-                    .foregroundColor(.crowTextPrimary)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Capsule().fill(Color.crowSurface2))
-                    .position(center)
                 ForEach(Array(actions.enumerated()), id: \.element.id) { i, a in
-                    let angle = -Double.pi / 2 + 2 * Double.pi * Double(i) / Double(max(actions.count, 1))
+                    // fan opens to the right of the icon, centred on the horizontal
+                    let angle = (Double(i) - (n - 1) / 2) * step * .pi / 180
+                    let end = CGPoint(x: origin.x + CGFloat(cos(angle)) * radius * (shown ? 1 : 0.2),
+                                      y: origin.y + CGFloat(sin(angle)) * radius * (shown ? 1 : 0.2))
+                    Path { p in p.move(to: origin); p.addLine(to: end) }
+                        .stroke(Color.white.opacity(shown ? 0.22 : 0), lineWidth: 1.5)
                     Button {
                         dismiss()
                         a.run()
@@ -87,10 +88,13 @@ struct CrowRadialMenu: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(a.label)
-                    .position(x: center.x + CGFloat(cos(angle)) * radius * (shown ? 1 : 0.2),
-                              y: center.y + CGFloat(sin(angle)) * radius * (shown ? 1 : 0.2))
+                    .position(end)
                     .opacity(shown ? 1 : 0)
                 }
+                Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 2)
+                    .frame(width: 76, height: 76)
+                    .position(origin)
+                    .allowsHitTesting(false)
             }
         }
         .ignoresSafeArea()

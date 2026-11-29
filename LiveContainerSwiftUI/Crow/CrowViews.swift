@@ -122,6 +122,9 @@ struct CrowLibraryView: View {
     @State private var favorites = CrowFavorites.load()
     @State private var radial: (item: CrowRowItem, frame: CGRect)?
     @State private var shareItem: CrowRowItem?
+    @StateObject private var uninstallAlert = YesNoHelper()
+    @StateObject private var deleteDataAlert = YesNoHelper()
+    @State private var uninstallError: String?
 
     private var sort: CrowLibrarySort { CrowLibrarySort(rawValue: sortRaw) ?? .recentlyPlayed }
 
@@ -169,10 +172,23 @@ struct CrowLibraryView: View {
         }
         .overlay {
             if let r = radial {
-                CrowRadialMenu(title: r.item.name, anchor: r.frame, actions: radialActions(r.item)) { radial = nil }
+                CrowRadialMenu(anchor: r.frame, actions: radialActions(r.item)) { radial = nil }
                     .transition(.opacity)
             }
         }
+        .alert("lc.appBanner.confirmUninstallTitle".loc, isPresented: $uninstallAlert.show) {
+            Button("lc.appBanner.uninstall".loc, role: .destructive) { uninstallAlert.close(result: true) }
+            Button("lc.common.cancel".loc, role: .cancel) { uninstallAlert.close(result: false) }
+        }
+        .background(
+            Color.clear.alert("lc.appBanner.deleteDataTitle".loc, isPresented: $deleteDataAlert.show) {
+                Button("lc.common.delete".loc, role: .destructive) { deleteDataAlert.close(result: true) }
+                Button("lc.common.no".loc, role: .cancel) { deleteDataAlert.close(result: false) }
+            }
+        )
+        .alert("Couldn't uninstall", isPresented: Binding(get: { uninstallError != nil }, set: { if !$0 { uninstallError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(uninstallError ?? "") }
         .sheet(item: $shareItem) { item in
             ActivityViewController(activityItems: shareItems(item))
         }
@@ -304,7 +320,38 @@ struct CrowLibraryView: View {
             list.append(CrowRadialAction(symbol: "folder", label: "Container", tint: .crowTextPrimary) { UIApplication.shared.open(url) })
         }
         list.append(CrowRadialAction(symbol: "square.and.arrow.up", label: "Share", tint: .crowTextPrimary) { shareItem = item })
+        if let lc = lc(item), !lc.uiIsShared {
+            list.append(CrowRadialAction(symbol: "trash", label: "Uninstall", tint: .crowWarning) { Task { await uninstall(lc, id: item.id) } })
+        }
         return list
+    }
+
+    /// Same steps as the Detail page's uninstall: confirm, optional data delete, remove.
+    private func uninstall(_ lc: LCAppModel, id: String) async {
+        guard await uninstallAlert.open() == true else { return }
+        let appInfo = lc.appInfo
+        let containers = appInfo.containers
+        var removeData = false
+        if !containers.isEmpty { removeData = await deleteDataAlert.open() == true }
+        do {
+            guard let bundlePath = appInfo.bundlePath() else { throw CocoaError(.fileNoSuchFile) }
+            let fm = FileManager.default
+            try fm.removeItem(atPath: bundlePath)
+            sharedModel.apps.removeAll { $0 == lc }
+            sharedModel.hiddenApps.removeAll { $0 == lc }
+            favorites.remove(id)
+            CrowFavorites.save(favorites)
+            if removeData {
+                for container in containers {
+                    let dataUUID = container.folderName
+                    try fm.removeItem(at: LCPath.dataPath.appendingPathComponent(dataUUID))
+                    LCUtils.removeAppKeychain(dataUUID: dataUUID)
+                    DataManager.shared.model.appDataFolderNames.removeAll { $0 == dataUUID }
+                }
+            }
+        } catch {
+            uninstallError = error.localizedDescription
+        }
     }
 
     private func shareItems(_ item: CrowRowItem) -> [Any] {

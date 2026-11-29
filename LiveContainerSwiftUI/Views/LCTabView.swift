@@ -24,24 +24,7 @@ struct LCTabView: View {
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
-    init() {
-        // Crow: iOS 15-18 system tab bar in card navy; iOS 26 Liquid Glass is left alone (tint only)
-        UITabBar.appearance().tintColor = .crowTabTint // selected tab; the app accent stays lavender elsewhere
-        if #unavailable(iOS 26.0) {
-            let bar = UITabBarAppearance()
-            bar.configureWithOpaqueBackground()
-            bar.backgroundColor = .crowCard
-            bar.shadowColor = UIColor.white.withAlphaComponent(0.08)
-            for item in [bar.stackedLayoutAppearance, bar.inlineLayoutAppearance, bar.compactInlineLayoutAppearance] {
-                item.normal.iconColor = .crowTextSecondary
-                item.normal.titleTextAttributes = [.foregroundColor: UIColor.crowTextSecondary]
-                item.selected.iconColor = .crowTabTint
-                item.selected.titleTextAttributes = [.foregroundColor: UIColor.crowTabTint]
-            }
-            UITabBar.appearance().standardAppearance = bar
-            UITabBar.appearance().scrollEdgeAppearance = bar
-        }
-    }
+    private var showSources: Bool { DataManager.shared.model.multiLCStatus != 2 }
 
     var body: some View {
         ZStack {
@@ -51,29 +34,31 @@ struct LCTabView: View {
                 .opacity(0)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            TabView(selection: Binding(get: { shownTab }, set: { tab in
+            CrowLibraryView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(shownTab == .crow ? 1 : 0)
+                .allowsHitTesting(shownTab == .crow)
+                .accessibilityHidden(shownTab != .crow)
+            if showSources {
+                LCSourcesView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(shownTab == .sources ? 1 : 0)
+                    .allowsHitTesting(shownTab == .sources)
+                    .accessibilityHidden(shownTab != .sources)
+            }
+            // LC's settings and tweaks are under Settings > Advanced
+            CrowSettingsView(store: CrowStore.shared)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(shownTab == .settings ? 1 : 0)
+                .allowsHitTesting(shownTab == .settings)
+                .accessibilityHidden(shownTab != .settings)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Library keeps its own CrowDownloadBar inset; this sits below it
+            CrowTabBar(selection: Binding(get: { shownTab }, set: { tab in
                 shownTab = tab
                 sharedModel.selectedTab = tab
-            })) {
-                CrowLibraryView()
-                    .tabItem {
-                        Label("Library", systemImage: "square.grid.2x2.fill")
-                    }
-                    .tag(LCTabIdentifier.crow)
-                if DataManager.shared.model.multiLCStatus != 2 {
-                    LCSourcesView()
-                        .tabItem {
-                            Label("lc.tabView.sources".loc, systemImage: "tray")
-                        }
-                        .tag(LCTabIdentifier.sources)
-                }
-                // LC's settings and tweaks are under Settings > Advanced
-                CrowSettingsView(store: CrowStore.shared)
-                    .tabItem {
-                        Label("lc.tabView.settings".loc, systemImage: "gearshape")
-                    }
-                    .tag(LCTabIdentifier.settings)
-            }
+            }), showSources: showSources)
         }
         .onChange(of: sharedModel.selectedTab) { tab in
             // .apps/.tweaks have no tab: the bar keeps showing the last real tab while selectedTab routes to LC

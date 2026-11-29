@@ -10,6 +10,18 @@ enum CrowEmuStorage {
     static var romsDir: URL { baseDir.appendingPathComponent("Roms", isDirectory: true) }
     static var savesDir: URL { baseDir.appendingPathComponent("Saves", isDirectory: true) }
 
+    /// Every ROM saved in Roms/, by title.
+    static func library() -> [CrowEmuGame] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: romsDir, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { CrowEmuGame(romURL: $0) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    /// Removes a ROM and its saves.
+    static func delete(_ game: CrowEmuGame) {
+        for url in [game.romURL, game.batteryURL, game.stateURL] { try? FileManager.default.removeItem(at: url) }
+    }
+
     /// Copies a picked file into Roms/, replacing a file of the same name.
     static func importROM(from picked: URL) throws -> CrowEmuGame {
         let name = picked.lastPathComponent
@@ -51,7 +63,9 @@ struct CrowEmuGame: Identifiable {
 /// Each presenter sits on its own background view so iOS 15 doesn't drop one of them.
 struct CrowEmuLauncher: ViewModifier {
     @Binding var picking: Bool
-    @State private var game: CrowEmuGame?
+    @Binding var game: CrowEmuGame?
+    /// Called after a picked ROM is saved, so the library list refreshes.
+    var onImported: () -> Void = {}
     @State private var errorText: String?
 
     func body(content: Content) -> some View {
@@ -60,7 +74,7 @@ struct CrowEmuLauncher: ViewModifier {
                 Color.clear.fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
                     switch result {
                     case .success(let url):
-                        do { game = try CrowEmuStorage.importROM(from: url) } catch { errorText = error.localizedDescription }
+                        do { game = try CrowEmuStorage.importROM(from: url); onImported() } catch { errorText = error.localizedDescription }
                     case .failure(let error):
                         errorText = error.localizedDescription
                     }

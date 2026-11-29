@@ -44,7 +44,7 @@ enum CrowProfiles {
 
     /// Saved set for an app, or a fresh one with a "Default" profile on the app's current container.
     static func load(bundleID: String, currentContainer: String?) -> CrowProfileSet {
-        if let set = loadAll()[bundleID], !ps.profiles.isEmpty { return set }
+        if let set = loadAll()[bundleID], !set.profiles.isEmpty { return set }
         let first = CrowProfile(id: UUID().uuidString, name: "Default", container: currentContainer ?? "", mods: nil)
         return CrowProfileSet(active: first.id, profiles: [first])
     }

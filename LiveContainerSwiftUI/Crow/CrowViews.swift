@@ -95,15 +95,18 @@ enum CrowRowItem: Identifiable {
 }
 
 /// 44pt circle icon for header and toolbar buttons (Library header, Detail page star and menu).
-func crowRoundIcon(_ symbol: String, tint: Color = .crowTextPrimary) -> some View {
+func crowRoundIcon(_ symbol: String, tint: Color = .crowTextPrimary, bare: Bool = false) -> some View {
     Image(systemName: symbol)
         .font(.crowBody(18, weight: .medium, relativeTo: .body))
         .foregroundColor(tint)
         .frame(width: 44, height: 44)
-        .background(Circle().fill(Color.crowSurface2))
-        .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .background(Circle().fill(bare ? Color.clear : Color.crowSurface2))
+        .overlay(Circle().strokeBorder(bare ? Color.clear : Color.white.opacity(0.1), lineWidth: 1))
         .contentShape(Circle())
 }
+
+/// iOS 26 wraps toolbar buttons in its own glass capsule, so the custom circle would double up there.
+var crowToolbarBare: Bool { if #available(iOS 26.0, *) { return true } else { return false } }
 
 /// Library rows: Favorites, Installed and Available from the manifest plus LC-only apps.
 struct CrowLibraryView: View {
@@ -117,6 +120,8 @@ struct CrowLibraryView: View {
     @State private var confirming: CrowAppEntry?
     @AppStorage("crow.librarySort") private var sortRaw = CrowLibrarySort.recentlyPlayed.rawValue
     @State private var favorites = CrowFavorites.load()
+    @State private var radial: (item: CrowRowItem, frame: CGRect)?
+    @State private var shareItem: CrowRowItem?
 
     private var sort: CrowLibrarySort { CrowLibrarySort(rawValue: sortRaw) ?? .recentlyPlayed }
 
@@ -161,6 +166,15 @@ struct CrowLibraryView: View {
         // on the NavigationView so it stays above the tab bar on pushed pages too
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CrowDownloadBar(store: store) { showDownloads = true }
+        }
+        .overlay {
+            if let r = radial {
+                CrowRadialMenu(title: r.item.name, anchor: r.frame, actions: radialActions(r.item)) { radial = nil }
+                    .transition(.opacity)
+            }
+        }
+        .sheet(item: $shareItem) { item in
+            ActivityViewController(activityItems: shareItems(item))
         }
         .sheet(item: $confirming) { app in
             CrowInstallSheet(app: app, store: store, downloadHelper: downloadHelper)
@@ -257,6 +271,9 @@ struct CrowLibraryView: View {
                     // hidden link: whole row opens the page
                     .background(link(item))
                     .crowRow(bottom: 12)
+                    .crowLongPress { frame in
+                        if installed { withAnimation(.easeOut(duration: 0.15)) { radial = (item, frame) } }
+                    }
                     .swipeActions(edge: .leading) {
                         if installed {
                             Button { toggleFavorite(item.id) } label: {
@@ -274,6 +291,26 @@ struct CrowLibraryView: View {
                     }
             }
         }
+    }
+
+    private func radialActions(_ item: CrowRowItem) -> [CrowRadialAction] {
+        let fav = favorites.contains(item.id)
+        var list = [
+            CrowRadialAction(symbol: "play.fill", label: "Open", tint: .crowTeal) { open(item) },
+            CrowRadialAction(symbol: fav ? "star.slash" : "star", label: fav ? "Unfavorite" : "Favorite", tint: .crowWarning) { toggleFavorite(item.id) },
+        ]
+        if let folder = lc(item)?.uiSelectedContainer?.folderName,
+           let url = URL(string: "shareddocuments://\(LCPath.dataPath.path)/\(folder)") {
+            list.append(CrowRadialAction(symbol: "folder", label: "Container", tint: .crowTextPrimary) { UIApplication.shared.open(url) })
+        }
+        list.append(CrowRadialAction(symbol: "square.and.arrow.up", label: "Share", tint: .crowTextPrimary) { shareItem = item })
+        return list
+    }
+
+    private func shareItems(_ item: CrowRowItem) -> [Any] {
+        var items: [Any] = [item.name]
+        if case .crow(let app) = item { items.append(app.ipa) }
+        return items
     }
 
     private func link(_ item: CrowRowItem) -> some View {
@@ -677,7 +714,7 @@ struct CrowAppPage: View {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if lc != nil {
                     Button { toggleFavorite() } label: {
-                        crowRoundIcon(isFavorite ? "star.fill" : "star", tint: isFavorite ? .crowWarning : .crowTextPrimary)
+                        crowRoundIcon(isFavorite ? "star.fill" : "star", tint: isFavorite ? .crowWarning : .crowTextPrimary, bare: crowToolbarBare)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isFavorite ? "Unfavorite" : "Favorite")
@@ -750,7 +787,7 @@ struct CrowAppPage: View {
                     Label("Uninstall", systemImage: "trash").foregroundColor(.crowWarning)
                 }
             }
-        } label: { crowRoundIcon("ellipsis") }
+        } label: { crowRoundIcon("ellipsis", bare: crowToolbarBare) }
         .accessibilityLabel("More")
     }
 

@@ -48,6 +48,9 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 @property (nonatomic, strong) NSString* jitLaunchScriptJs;
 @property (nonatomic, strong) NSString* selected32BitEmulator;
 @property NSDate* lastLaunched;
+@property double crowPlaySeconds;
+@property NSInteger crowLaunchCount;
+@property NSDate* crowLastPlayed;
 @property NSDate* installationDate;
 @property NSString* remark;
 @property bool is32bit;

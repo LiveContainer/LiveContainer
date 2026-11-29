@@ -116,11 +116,15 @@ struct CrowLibraryView: View {
         .tint(.crowBlue)
         .task {
             await store.refresh()
+            await MainActor.run { store.foldPlaytime() }
             // the push after a game session happens here (LC's normal mode ends Crow while the game runs)
             await sync.syncAll(.launch)
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { Task { await sync.syncAll(.foreground) } }
+            if phase == .active {
+                store.foldPlaytime()
+                Task { await sync.syncAll(.foreground) }
+            }
         }
         .alert("Crow", isPresented: Binding(
             get: { store.message != nil },

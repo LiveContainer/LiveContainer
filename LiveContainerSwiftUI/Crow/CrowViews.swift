@@ -1389,6 +1389,8 @@ struct CrowSettingsView: View {
                             Text(versionText).font(.crowMono(13, relativeTo: .footnote)).foregroundColor(.crowTextSecondary)
                             Text("Crow is a fork of LiveContainer, licensed AGPL-3.0.")
                                 .font(.crowBody(14, relativeTo: .footnote)).foregroundColor(.crowDim)
+                            Text("The built-in Game Boy and GBA player uses mGBA by Jeffrey Pfau and contributors (MPL-2.0).")
+                                .font(.crowBody(14, relativeTo: .footnote)).foregroundColor(.crowDim)
                         }
                     }
                     .padding(.top, 4)
@@ -1458,6 +1460,9 @@ private struct CrowLicensesView: View {
             VStack(alignment: .leading, spacing: 16) {
                 note("Crow and LiveContainer", "GNU Affero General Public License v3.0 (AGPL-3.0). Source: github.com/Worrcc/crow-lc.")
                 note("Inter, Space Grotesk, JetBrains Mono", "SIL Open Font License 1.1.")
+                note("mGBA 0.10.5", "Mozilla Public License 2.0. © Jeffrey Pfau and contributors. Source: github.com/mgba-emu/mgba; the copy built into Crow is in ios-emu/CrowMGBA.")
+                note("blip_buf (part of mGBA)", "GNU Lesser General Public License 2.1. © Shay Green.")
+                note("inih (part of mGBA)", "New BSD License. © Ben Hoyt.")
             }
             .padding(20)
         }

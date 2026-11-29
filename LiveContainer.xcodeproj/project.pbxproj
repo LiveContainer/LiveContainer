@@ -34,6 +34,7 @@
 		E16D95752E1CD2B90068EB63 /* LiveContainerShared.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1292BD62DCA3B660065E12D /* LiveContainerShared.framework */; };
 		E1946AD83041BFF8005CBEDD /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1946AD63041BFDD005CBEDD /* IOKit.framework */; };
 		C0517C01000000000000AA01 /* CrowSyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0517C01000000000000AA02 /* CrowSyncCore */; };
+		C0517C01000000000000AB01 /* CrowMGBA in Frameworks */ = {isa = PBXBuildFile; productRef = C0517C01000000000000AB02 /* CrowMGBA */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -324,6 +325,7 @@
 				E16D95752E1CD2B90068EB63 /* LiveContainerShared.framework in Frameworks */,
 				174140D62D9C176F00F3F928 /* libarchive.tbd in Frameworks */,
 				C0517C01000000000000AA01 /* CrowSyncCore in Frameworks */,
+				C0517C01000000000000AB01 /* CrowMGBA in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -556,6 +558,7 @@
 			name = LiveContainerSwiftUI;
 			packageProductDependencies = (
 				C0517C01000000000000AA02 /* CrowSyncCore */,
+				C0517C01000000000000AB02 /* CrowMGBA */,
 			);
 			productName = LiveContainerSwiftUI;
 			productReference = 17413FB52D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework */;
@@ -837,6 +840,7 @@
 			mainGroup = 17DCE9942C7067EC00731D42;
 			packageReferences = (
 				C0517C01000000000000AA03 /* XCLocalSwiftPackageReference "ios-sync/CrowSyncCore" */,
+				C0517C01000000000000AB03 /* XCLocalSwiftPackageReference "ios-emu/CrowMGBA" */,
 			);
 			preferredProjectObjectVersion = 56;
 			productRefGroup = 17DCE99E2C7067EC00731D42 /* Products */;
@@ -2063,6 +2067,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "ios-sync/CrowSyncCore";
 		};
+		C0517C01000000000000AB03 /* XCLocalSwiftPackageReference "ios-emu/CrowMGBA" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "ios-emu/CrowMGBA";
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -2070,6 +2078,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C0517C01000000000000AA03 /* XCLocalSwiftPackageReference "ios-sync/CrowSyncCore" */;
 			productName = CrowSyncCore;
+		};
+		C0517C01000000000000AB02 /* CrowMGBA */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C0517C01000000000000AB03 /* XCLocalSwiftPackageReference "ios-emu/CrowMGBA" */;
+			productName = CrowMGBA;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

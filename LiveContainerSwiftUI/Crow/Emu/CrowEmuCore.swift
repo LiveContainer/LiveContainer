@@ -11,8 +11,9 @@ struct CrowVideoFrame {
 
 /// What Crow's emulator host (CrowEmuView) needs from an emulator core. All calls come from the main thread.
 protocol CrowEmuCore: AnyObject {
-    /// Loads a ROM and resets. Throws if the file is not a ROM this core can run.
-    func load(romURL: URL) throws
+    /// Loads a ROM, backs battery saves (SRAM/flash/EEPROM) with `batterySaveURL` (created if missing; the core keeps
+    /// writing to it while running) and resets. Throws if the file is not a ROM this core can run.
+    func load(romURL: URL, batterySaveURL: URL) throws
     /// Emulates one video frame.
     func runFrame()
     var videoFrame: CrowVideoFrame { get }
@@ -22,9 +23,6 @@ protocol CrowEmuCore: AnyObject {
     func drainAudio(into ring: CrowAudioRing)
     /// Held buttons, CrowEmuButtons raw value (mGBA key-bit order).
     func setInput(_ buttons: CrowEmuButtons)
-    /// Backs battery saves (SRAM/flash/EEPROM) with this file: loads it now and keeps writing to it while running.
-    /// Call after load(romURL:). The file is created if missing.
-    func attachBatterySave(url: URL) throws
     /// Forces pending battery-save writes to disk (pause, background, timer, close).
     func flushBatterySave()
     func saveState() throws -> Data
@@ -56,7 +54,10 @@ final class CrowTestPatternCore: CrowEmuCore {
     init() { buffer.initialize(repeating: 0, count: 240 * 160 * 4) }
     deinit { buffer.deallocate() }
 
-    func load(romURL: URL) throws { reset() }
+    func load(romURL: URL, batterySaveURL: URL) throws {
+        batteryURL = batterySaveURL
+        reset()
+    }
 
     func runFrame() {
         frame += 1
@@ -96,7 +97,6 @@ final class CrowTestPatternCore: CrowEmuCore {
 
     func setInput(_ buttons: CrowEmuButtons) { self.buttons = buttons }
 
-    func attachBatterySave(url: URL) throws { batteryURL = url }
     func flushBatterySave() {}
 
     func saveState() throws -> Data {

@@ -4,8 +4,8 @@ import SwiftUI
 import UIKit
 import CrowSyncCore
 
-/// Core used by the Play action. Swap for the test pattern to check the host without a real core.
-func crowMakeEmuCore() -> CrowEmuCore { CrowTestPatternCore() }
+/// Core used by the Play action. Return CrowTestPatternCore() to check the host without mGBA.
+func crowMakeEmuCore() -> CrowEmuCore { CrowMGBACore() }
 
 // MARK: - Session (emulation loop, saves, input)
 
@@ -40,9 +40,8 @@ final class CrowEmuSession: ObservableObject {
         integerScale = UserDefaults.standard.bool(forKey: "crow.emu.integerScale")
         screenView.integerScale = integerScale
         do {
-            try core.load(romURL: game.romURL)
             try FileManager.default.createDirectory(at: CrowEmuStorage.savesDir, withIntermediateDirectories: true)
-            try core.attachBatterySave(url: game.batteryURL)
+            try core.load(romURL: game.romURL, batterySaveURL: game.batteryURL)
             loaded = true
         } catch {
             errorText = error.localizedDescription

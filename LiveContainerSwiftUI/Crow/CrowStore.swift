@@ -148,9 +148,19 @@ final class CrowStore: ObservableObject {
 
     /// LC's installed app with this bundle id (visible or hidden).
     func lcApp(_ app: CrowAppEntry) -> LCAppModel? {
-        // respect LC's strict hiding: locked hidden apps stay invisible (LC can't launch them by name either)
+        visibleLCApps.first { $0.appInfo.bundleIdentifier() == app.bundleID }
+    }
+
+    /// LC apps Crow may show. Respects LC's strict hiding: locked hidden apps stay invisible (LC can't launch them by name either).
+    private var visibleLCApps: [LCAppModel] {
         let showHidden = !LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") || model.isHiddenAppUnlocked
-        return (model.apps + (showHidden ? model.hiddenApps : [])).first { $0.appInfo.bundleIdentifier() == app.bundleID }
+        return model.apps + (showHidden ? model.hiddenApps : [])
+    }
+
+    /// Installed LC apps that are not in the manifest (sideloaded, AltStore, hidden).
+    var localApps: [LCAppModel] {
+        let ids = Set(apps.map(\.bundleID))
+        return visibleLCApps.filter { !ids.contains($0.appInfo.bundleIdentifier() ?? "") }
     }
 
     /// Adds finished guest sessions (written by the heartbeat in LCBootstrap.m) to each app's crowPlaySeconds.
@@ -343,8 +353,21 @@ final class CrowStore: ObservableObject {
 
     /// LC's own launch path (Face ID for locked apps, JIT, multitask), via the Apps tab.
     func play(_ app: CrowAppEntry) {
-        guard let lc = lcApp(app), let folder = lc.appInfo.relativeBundlePath else {
+        guard let lc = lcApp(app) else {
             message = "\(app.name) is not installed in LiveContainer."
+            return
+        }
+        launch(lc, name: app.name, entry: app)
+    }
+
+    /// Same launch path for an LC-only app (no manifest entry, so no save sync).
+    func play(local lc: LCAppModel) {
+        launch(lc, name: lc.appInfo.displayName() ?? "app", entry: nil)
+    }
+
+    private func launch(_ lc: LCAppModel, name: String, entry: CrowAppEntry?) {
+        guard let folder = lc.appInfo.relativeBundlePath else {
+            message = "\(name) is not installed in LiveContainer."
             return
         }
         var c = URLComponents()
@@ -352,8 +375,8 @@ final class CrowStore: ObservableObject {
         c.host = "livecontainer-launch"
         c.queryItems = [URLQueryItem(name: "bundle-name", value: folder)]
         guard let url = c.url else { return }
-        model.crowLaunching = "Launching \(app.name)…"
-        launching = app
+        model.crowLaunching = "Launching \(name)…"
+        launching = entry
         model.selectedTab = .apps
         model.deepLink = url
         // LC replaces this process when the guest starts; this only matters if the launch is cancelled or fails

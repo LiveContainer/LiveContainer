@@ -1,4 +1,5 @@
 import SwiftUI
+import CrowSyncCore
 
 /// Status chip, only for states that need attention: Update and live Installing/Updating.
 /// Installed (Play says it) and Not installed (Install says it) get none. See docs/DESIGN_PASS.md.
@@ -58,26 +59,68 @@ struct CrowMarkView: View {
     }
 }
 
-/// Crow's Library tab: Updates / Installed / Available from the manifest.
+/// Library sort order, persisted under `crow.librarySort`.
+private enum CrowLibrarySort: String, CaseIterable {
+    case recentlyPlayed, mostPlaytime, name, recentlyInstalled, recentlyUpdated
+
+    var title: String {
+        switch self {
+        case .recentlyPlayed: return "Recently played"
+        case .mostPlaytime: return "Most playtime"
+        case .name: return "Name A-Z"
+        case .recentlyInstalled: return "Recently installed"
+        case .recentlyUpdated: return "Recently updated"
+        }
+    }
+}
+
+/// One Library row: a manifest app, or an LC app that is installed but not in the manifest.
+private enum CrowRowItem: Identifiable {
+    case crow(CrowAppEntry)
+    case local(LCAppModel)
+
+    var id: String {
+        switch self {
+        case .crow(let app): return app.bundleID
+        case .local(let lc): return lc.appInfo.bundleIdentifier() ?? ""
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .crow(let app): return app.name
+        case .local(let lc): return lc.appInfo.displayName() ?? id
+        }
+    }
+}
+
+/// Library rows: Favorites, Installed and Available from the manifest plus LC-only apps.
 struct CrowLibraryView: View {
     @ObservedObject private var store = CrowStore.shared
     // observed so status refreshes when LC's app list changes
     @EnvironmentObject private var sharedModel: SharedModel
+    @EnvironmentObject private var downloadHelper: DownloadHelper
     @ObservedObject private var sync = CrowSync.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSettings = false
     @State private var showDownloads = false
+    @State private var confirming: CrowAppEntry?
+    @AppStorage("crow.librarySort") private var sortRaw = CrowLibrarySort.recentlyPlayed.rawValue
+    @State private var favorites = Set(UserDefaults.standard.stringArray(forKey: "crow.favorites") ?? [])
+
+    private var sort: CrowLibrarySort { CrowLibrarySort(rawValue: sortRaw) ?? .recentlyPlayed }
 
     var body: some View {
         NavigationView {
             List {
                 header.crowRow(top: 8, bottom: 12)
-                if store.apps.isEmpty {
+                if store.apps.isEmpty && items.isEmpty {
                     emptyState.crowRow(top: 48)
                 }
-                section("Updates", .update)
-                section("Installed", .installed)
-                section("Available", .notInstalled)
+                let installed = sorted(items.filter(isInstalled))
+                section("Favorites", installed.filter { favorites.contains($0.id) })
+                section("Installed", installed.filter { !favorites.contains($0.id) })
+                section("Available", sorted(items.filter { !isInstalled($0) }))
                 if !store.apps.isEmpty {
                     footer.crowRow(top: 24, bottom: 24)
                 }
@@ -112,6 +155,10 @@ struct CrowLibraryView: View {
             CrowSettingsView(store: store)
                 .environment(\.colorScheme, .dark)
         }
+        .sheet(item: $confirming) { app in
+            CrowInstallSheet(app: app, store: store, downloadHelper: downloadHelper)
+                .environment(\.colorScheme, .dark)
+        }
         .environment(\.colorScheme, .dark)
         .tint(.crowBlue)
         .task {
@@ -141,13 +188,99 @@ struct CrowLibraryView: View {
         return item.game.split == .folders ? "\"\(item.head.name)\" was deleted here" : "\(item.app.name) save was deleted here"
     }
 
-    /// "3 apps · 1 update · offline"
+    // MARK: rows
+
+    /// Manifest apps, then LC-only apps (matched by bundle id, so nothing is listed twice).
+    private var items: [CrowRowItem] {
+        store.apps.map(CrowRowItem.crow) + store.localApps.map(CrowRowItem.local)
+    }
+
+    private func isInstalled(_ item: CrowRowItem) -> Bool {
+        if case .crow(let app) = item { return store.status(app) != .notInstalled }
+        return true
+    }
+
+    private func lc(_ item: CrowRowItem) -> LCAppModel? {
+        switch item {
+        case .crow(let app): return store.lcApp(app)
+        case .local(let lc): return lc
+        }
+    }
+
+    private func sorted(_ list: [CrowRowItem]) -> [CrowRowItem] {
+        func key(_ item: CrowRowItem) -> Double {
+            let info = lc(item)?.appInfo
+            switch sort {
+            case .recentlyPlayed: return info?.crowLastPlayed?.timeIntervalSince1970 ?? 0
+            case .mostPlaytime: return info?.crowPlaySeconds ?? 0
+            // shortcut: LC keeps one date and a replace-install refreshes it, so installed and updated sort alike
+            case .recentlyInstalled, .recentlyUpdated: return info?.installationDate?.timeIntervalSince1970 ?? 0
+            case .name: return 0
+            }
+        }
+        return list.sorted {
+            let a = key($0), b = key($1)
+            return a != b ? a > b : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    private func toggleFavorite(_ id: String) {
+        if favorites.contains(id) { favorites.remove(id) } else { favorites.insert(id) }
+        UserDefaults.standard.set(Array(favorites), forKey: "crow.favorites")
+    }
+
+    private func open(_ item: CrowRowItem) {
+        switch item {
+        case .crow(let app): CrowSync.shared.play(app)
+        case .local(let lc): store.play(local: lc)
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ list: [CrowRowItem]) -> some View {
+        if !list.isEmpty {
+            CrowSectionHeader(title: title)
+                // 12pt row gap + 12 = 24pt between sections
+                .crowRow(top: 12, bottom: 12)
+            ForEach(list) { item in
+                let installed = isInstalled(item)
+                CrowLibraryRow(item: item, store: store, onOpen: { open(item) }, onInstall: {
+                    if case .crow(let app) = item { confirming = app }
+                })
+                    // hidden link: whole row opens the page; LC-only apps have no page yet
+                    .background(link(item))
+                    .crowRow(bottom: 12)
+                    .swipeActions(edge: .leading) {
+                        if installed {
+                            Button { toggleFavorite(item.id) } label: {
+                                Label(favorites.contains(item.id) ? "Unfavorite" : "Favorite",
+                                      systemImage: favorites.contains(item.id) ? "star.slash" : "star")
+                            }
+                            .tint(.crowWarning)
+                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        if installed {
+                            Button { open(item) } label: { Label("Open", systemImage: "play.fill") }
+                                .tint(.crowTeal)
+                        }
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func link(_ item: CrowRowItem) -> some View {
+        if case .crow(let app) = item {
+            NavigationLink(destination: CrowAppPage(app: app, store: store)) { EmptyView() }.opacity(0)
+        }
+    }
+
+    /// "16 apps · 8 installed · offline"
     private var summaryLine: String? {
-        guard !store.apps.isEmpty else { return nil }
-        let n = store.apps.count
-        let updates = store.apps.filter { store.status($0) == .update }.count
-        var parts = ["\(n) app\(n == 1 ? "" : "s")"]
-        if updates > 0 { parts.append("\(updates) update\(updates == 1 ? "" : "s")") }
+        guard !items.isEmpty else { return nil }
+        let n = items.count
+        var parts = ["\(n) app\(n == 1 ? "" : "s")", "\(items.filter(isInstalled).count) installed"]
         if store.source != "remote" { parts.append("offline") }
         return parts.joined(separator: " · ")
     }
@@ -185,18 +318,31 @@ struct CrowLibraryView: View {
         .padding(.horizontal, 16)
     }
 
+    private func roundIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.crowBody(18, weight: .medium, relativeTo: .body))
+            .foregroundColor(.crowTextPrimary)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(Color.crowSurface2))
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+            .contentShape(Circle())
+    }
+
     private func roundButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.crowBody(18, weight: .medium, relativeTo: .body))
-                .foregroundColor(.crowTextPrimary)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Color.crowSurface2))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        Button(action: action) { roundIcon(symbol) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(CrowLibrarySort.allCases, id: \.self) { mode in
+                Button { sortRaw = mode.rawValue } label: {
+                    if mode == sort { Label(mode.title, systemImage: "checkmark") } else { Text(mode.title) }
+                }
+            }
+        } label: { roundIcon("arrow.up.arrow.down") }
+        .accessibilityLabel("Sort")
     }
 
     private var header: some View {
@@ -208,6 +354,7 @@ struct CrowLibraryView: View {
                 }
             }
             Spacer(minLength: 8)
+            sortMenu
             // + goes to the Sources tab, where sources are added; the gear keeps Crow Settings reachable
             roundButton("plus", label: "Add a source") { sharedModel.selectedTab = .sources }
             roundButton("gearshape", label: "Crow Settings") { showSettings = true }
@@ -229,106 +376,152 @@ struct CrowLibraryView: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder
-    private func section(_ title: String, _ status: CrowAppStatus) -> some View {
-        let apps = store.apps.filter { store.status($0) == status }
-        if !apps.isEmpty {
-            CrowSectionHeader(title: title)
-                // 12pt card gap + 12 = 24pt between sections
-                .crowRow(top: 12, bottom: 12)
-            ForEach(apps) { app in
-                CrowAppCard(app: app, store: store)
-                    // hidden link: whole card opens the page, no chevron, card button still taps on its own
-                    .background(NavigationLink(destination: CrowAppPage(app: app, store: store)) { EmptyView() }.opacity(0))
-                    .crowRow(bottom: 12)
+}
+
+/// 96pt row: icon, title, one-line summary, version + playtime pill, fixed 44pt action column.
+private struct CrowLibraryRow: View {
+    let item: CrowRowItem
+    @ObservedObject var store: CrowStore
+    let onOpen: () -> Void
+    let onInstall: () -> Void
+    @EnvironmentObject private var downloadHelper: DownloadHelper
+
+    private var lc: LCAppModel? {
+        switch item {
+        case .crow(let app): return store.lcApp(app)
+        case .local(let lc): return lc
+        }
+    }
+
+    private var summary: String {
+        switch item {
+        case .crow(let app): return app.summary
+        case .local: return item.id
+        }
+    }
+
+    private var version: String {
+        switch item {
+        case .crow(let app): return installedVersion(lc) ?? app.version
+        case .local: return installedVersion(lc) ?? ""
+        }
+    }
+
+    private var label: String {
+        item.name
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            icon
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.name).font(.crowBody(17, weight: .semibold, relativeTo: .headline)).foregroundColor(.crowTextPrimary).lineLimit(1)
+                Text(summary).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowTextSecondary).lineLimit(1)
+                HStack(spacing: 8) {
+                    if case .crow(let app) = item, let pill = crowStatusPill(app, store) { pill }
+                    Text(version).font(.crowMono(13, relativeTo: .footnote)).foregroundColor(.crowDim).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let lc { playtime(lc.appInfo.crowPlaySeconds) }
+                }
             }
+            action.frame(width: 44)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 96)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: crowRadius, style: .continuous).fill(Color.crowSurface2))
+        .overlay(RoundedRectangle(cornerRadius: crowRadius, style: .continuous).strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        switch item {
+        case .crow(let app):
+            CrowIconView(url: app.icon, name: app.name, size: 64)
+        case .local(let lc):
+            Image(uiImage: lc.appInfo.iconIsDarkIcon(true) ?? UIImage())
+                .resizable().scaledToFill()
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 64 * 0.22, style: .continuous))
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func playtime(_ seconds: Double) -> some View {
+        Text(playtimeText(seconds: seconds))
+            .font(.crowBody(13, weight: .medium, relativeTo: .footnote))
+            .foregroundColor(.crowTextSecondary)
+            .lineLimit(1)
+            .frame(width: 116, height: 24)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.crowBG))
+    }
+
+    @ViewBuilder
+    private var action: some View {
+        if case .crow(let app) = item, store.status(app) == .notInstalled {
+            if store.active?.id == app.id {
+                ProgressView().tint(.crowBlue).frame(width: 44, height: 44)
+            } else {
+                Button(action: onInstall) {
+                    Image(systemName: "arrow.down")
+                        .font(.crowBody(14, weight: .semibold, relativeTo: .body))
+                        .foregroundColor(.crowTealText)
+                        .frame(width: 32, height: 32)
+                        .overlay(Circle().strokeBorder(Color.crowTealText, lineWidth: 1.5))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.active != nil || downloadHelper.isDownloading)
+                .accessibilityLabel("Install \(label)")
+            }
+        } else {
+            Button(action: onOpen) {
+                Image(systemName: "play.fill")
+                    .font(.crowBody(13, weight: .semibold, relativeTo: .body))
+                    .foregroundColor(.crowTextPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.crowBG))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // launching replaces this process and would kill a running install
+            .disabled(store.installing)
+            .accessibilityLabel("Open \(label)")
         }
     }
 }
 
-/// Installed apps are a hero card with a full-width Play; Updates and Available are flat rows.
-private struct CrowAppCard: View {
+/// Plain sheet before an install: "version · size · source" and a confirm button.
+private struct CrowInstallSheet: View {
     let app: CrowAppEntry
     @ObservedObject var store: CrowStore
-    @EnvironmentObject private var downloadHelper: DownloadHelper
+    let downloadHelper: DownloadHelper
+    @Environment(\.presentationMode) private var presentation
 
-    /// "0.2.0.91 -> 0.2.0.95 - 34.2 MB" for updates, else "0.2.0.95 - 34.2 MB".
-    private var versionLine: String {
-        var version = app.version
-        if store.status(app) == .update, let old = installedVersion(store.lcApp(app)), old != app.version {
-            version = "\(old) → \(app.version)"
-        }
-        return [version, app.size.map(crowBytes)].compactMap { $0 }.joined(separator: " · ")
+    private var detail: String {
+        [app.version, app.size.map(crowBytes), app.ipa.host].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
-        if store.status(app) == .installed { hero } else { row }
-    }
-
-    private var meta: some View {
-        HStack(spacing: 6) {
-            if let pill = crowStatusPill(app, store) { pill }
-            Text(versionLine).font(.crowMono(13, relativeTo: .footnote)).foregroundColor(.crowDim).lineLimit(1)
-        }
-    }
-
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 14) {
-                CrowIconView(url: app.icon, name: app.name, size: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(app.name).font(.crowDisplay(24, relativeTo: .title2)).foregroundColor(.crowTextPrimary).lineLimit(2)
-                    Text(app.summary).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowTextSecondary).lineLimit(2)
-                    meta.padding(.top, 2)
-                }
+        VStack(spacing: 16) {
+            CrowIconView(url: app.icon, name: app.name, size: 80)
+            Text(app.name).font(.crowDisplay(24, relativeTo: .title2)).foregroundColor(.crowTextPrimary)
+            Text(detail).font(.crowMono(13, relativeTo: .footnote)).foregroundColor(.crowDim)
+            Button("Install") {
+                presentation.wrappedValue.dismiss()
+                Task { await store.install(app, lcDownloader: downloadHelper) }
             }
-            // TODO: mock wants 48pt tall here; .play is 52 and CrowButton has no height override
-            if store.active?.id == app.id {
-                Button(store.status(app) == .notInstalled ? "Installing…" : "Updating…") {}
-                    .buttonStyle(CrowButton(kind: .outline))
-                    .disabled(true)
-            } else {
-                Button { CrowSync.shared.play(app) } label: { Label("Play", systemImage: "play.fill") }
-                    .buttonStyle(CrowButton(kind: .play))
-                    // launching replaces this process and would kill a running install
-                    .disabled(store.installing)
-            }
+            .buttonStyle(CrowButton(kind: .install))
+            .padding(.top, 8)
+            Button("Cancel") { presentation.wrappedValue.dismiss() }
+                .buttonStyle(CrowButton(kind: .outline))
         }
-        .crowCard(hero: true)
-    }
-
-    private var row: some View {
-        HStack(alignment: .center, spacing: 14) {
-            CrowIconView(url: app.icon, name: app.name, size: 64)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(app.name).font(.crowBody(17, weight: .semibold, relativeTo: .headline)).foregroundColor(.crowTextPrimary).lineLimit(1)
-                Text(app.summary).font(.crowBody(15, relativeTo: .subheadline)).foregroundColor(.crowTextSecondary).lineLimit(1)
-                meta.padding(.top, 2)
-            }
-            Spacer(minLength: 8)
-            button
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private var button: some View {
-        if store.active?.id == app.id {
-            Button(store.status(app) == .notInstalled ? "Installing…" : "Updating…") {}
-                .buttonStyle(CrowButton(kind: .outline, compact: true))
-                .disabled(true)
-        } else {
-            let busy = store.active != nil || downloadHelper.isDownloading
-            if store.status(app) == .update {
-                Button("Update") { Task { await store.install(app, lcDownloader: downloadHelper) } }
-                    .buttonStyle(CrowButton(kind: .install, compact: true))
-                    .disabled(busy)
-            } else {
-                Button("Install") { Task { await store.install(app, lcDownloader: downloadHelper) } }
-                    .buttonStyle(CrowButton(kind: .install, compact: true))
-                    .disabled(busy)
-            }
-        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CrowBackground())
     }
 }
 

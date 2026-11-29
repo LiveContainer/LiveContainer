@@ -51,8 +51,8 @@ struct CrowRadialMenu: View {
     let dismiss: () -> Void
     @State private var shown = false
 
-    private let radius: CGFloat = 100
-    private var step: Double { actions.count > 1 ? min(55, 200 / Double(actions.count - 1)) : 0 } // degrees; fan spans up to ±100°
+    private let radius: CGFloat = 92
+    private let step = 45.0 // degrees between actions
 
     var body: some View {
         GeometryReader { geo in
@@ -65,7 +65,7 @@ struct CrowRadialMenu: View {
                     .onTapGesture { dismiss() }
                 ForEach(Array(actions.enumerated()), id: \.element.id) { i, a in
                     // fan opens to the right of the icon, centred on the horizontal
-                    let angle = (Double(i) - (n - 1) / 2) * step * .pi / 180
+                    let angle = ((Double(i) - (n - 1) / 2) * step + 10) * .pi / 180
                     let end = CGPoint(x: origin.x + CGFloat(cos(angle)) * radius * (shown ? 1 : 0.2),
                                       y: origin.y + CGFloat(sin(angle)) * radius * (shown ? 1 : 0.2))
                     Path { p in p.move(to: origin); p.addLine(to: end) }
@@ -78,7 +78,7 @@ struct CrowRadialMenu: View {
                             Image(systemName: a.symbol)
                                 .font(.system(size: 22, weight: .medium))
                                 .foregroundColor(a.tint)
-                                .frame(width: 52, height: 52)
+                                .frame(width: 46, height: 46)
                                 .background(Circle().fill(Color.crowCard))
                                 .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
                             Text(a.label)

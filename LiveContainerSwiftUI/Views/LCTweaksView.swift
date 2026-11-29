@@ -22,6 +22,14 @@ struct LCTweakItem : Hashable {
     }
 
     static let disabledSuffix = ".disabled"
+
+    /// Renames the file to add or drop the `.disabled` suffix and returns the updated item.
+    func settingEnabled(_ enabled: Bool) throws -> LCTweakItem {
+        let newName = enabled ? displayName : displayName + LCTweakItem.disabledSuffix
+        let newUrl = fileUrl.deletingLastPathComponent().appendingPathComponent(newName)
+        try FileManager().moveItem(at: fileUrl, to: newUrl)
+        return LCTweakItem(fileUrl: newUrl, isFolder: isFolder, isFramework: isFramework, isTweak: isTweak, isEnabled: enabled)
+    }
 }
 
 struct LCTweakFolderView : View {
@@ -225,12 +233,9 @@ struct LCTweakFolderView : View {
         if tweakItem.isEnabled == enabled {
             return
         }
-        let displayName = tweakItem.displayName
-        let newName = enabled ? displayName : displayName + LCTweakItem.disabledSuffix
-        let newUrl = baseUrl.appendingPathComponent(newName)
-        let fm = FileManager()
+        let newItem: LCTweakItem
         do {
-            try fm.moveItem(at: tweakItem.fileUrl, to: newUrl)
+            newItem = try tweakItem.settingEnabled(enabled)
         } catch {
             errorShow = true
             errorInfo = error.localizedDescription
@@ -239,7 +244,7 @@ struct LCTweakFolderView : View {
         guard let index = tweakItems.firstIndex(of: tweakItem) else {
             return
         }
-        tweakItems[index] = LCTweakItem(fileUrl: newUrl, isFolder: tweakItem.isFolder, isFramework: tweakItem.isFramework, isTweak: tweakItem.isTweak, isEnabled: enabled)
+        tweakItems[index] = newItem
     }
 
     func deleteTweakItem(indexSet: IndexSet) {

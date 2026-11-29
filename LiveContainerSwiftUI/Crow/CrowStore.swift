@@ -410,3 +410,10 @@ final class CrowStore: ObservableObject {
         pending = nil
     }
 }
+
+/// Favorite bundle ids in UserDefaults; the Library and the Detail page both read and write it.
+enum CrowFavorites {
+    static let key = "crow.favorites"
+    static func load() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: key) ?? []) }
+    static func save(_ ids: Set<String>) { UserDefaults.standard.set(Array(ids), forKey: key) }
+}

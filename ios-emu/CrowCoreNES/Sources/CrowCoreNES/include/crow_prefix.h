@@ -1632,4 +1632,6 @@
 #define zapper_trigger_invert_option nes_zapper_trigger_invert_option
 #define zappermode nes_zappermode
 #define RefreshAddr nes_RefreshAddr
+/* the vendored libretro.h used here has no prototypes; libretro.c calls this before defining it */
+unsigned retro_get_region(void);
 #endif

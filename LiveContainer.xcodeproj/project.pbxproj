@@ -35,6 +35,8 @@
 		E1946AD83041BFF8005CBEDD /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1946AD63041BFDD005CBEDD /* IOKit.framework */; };
 		C0517C01000000000000AA01 /* CrowSyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0517C01000000000000AA02 /* CrowSyncCore */; };
 		C0517C01000000000000AB01 /* CrowMGBA in Frameworks */ = {isa = PBXBuildFile; productRef = C0517C01000000000000AB02 /* CrowMGBA */; };
+		C0517C01000000000000AC01 /* CrowRetroAPI in Frameworks */ = {isa = PBXBuildFile; productRef = C0517C01000000000000AC02 /* CrowRetroAPI */; };
+		C0517C01000000000000AD01 /* CrowCoreNES in Frameworks */ = {isa = PBXBuildFile; productRef = C0517C01000000000000AD02 /* CrowCoreNES */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -326,6 +328,8 @@
 				174140D62D9C176F00F3F928 /* libarchive.tbd in Frameworks */,
 				C0517C01000000000000AA01 /* CrowSyncCore in Frameworks */,
 				C0517C01000000000000AB01 /* CrowMGBA in Frameworks */,
+				C0517C01000000000000AC01 /* CrowRetroAPI in Frameworks */,
+				C0517C01000000000000AD01 /* CrowCoreNES in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -559,6 +563,8 @@
 			packageProductDependencies = (
 				C0517C01000000000000AA02 /* CrowSyncCore */,
 				C0517C01000000000000AB02 /* CrowMGBA */,
+				C0517C01000000000000AC02 /* CrowRetroAPI */,
+				C0517C01000000000000AD02 /* CrowCoreNES */,
 			);
 			productName = LiveContainerSwiftUI;
 			productReference = 17413FB52D9C0BAE00F3F928 /* LiveContainerSwiftUI.framework */;
@@ -841,6 +847,8 @@
 			packageReferences = (
 				C0517C01000000000000AA03 /* XCLocalSwiftPackageReference "ios-sync/CrowSyncCore" */,
 				C0517C01000000000000AB03 /* XCLocalSwiftPackageReference "ios-emu/CrowMGBA" */,
+				C0517C01000000000000AC03 /* XCLocalSwiftPackageReference "ios-emu/CrowRetroAPI" */,
+				C0517C01000000000000AD03 /* XCLocalSwiftPackageReference "ios-emu/CrowCoreNES" */,
 			);
 			preferredProjectObjectVersion = 56;
 			productRefGroup = 17DCE99E2C7067EC00731D42 /* Products */;
@@ -2071,6 +2079,14 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "ios-emu/CrowMGBA";
 		};
+		C0517C01000000000000AC03 /* XCLocalSwiftPackageReference "ios-emu/CrowRetroAPI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "ios-emu/CrowRetroAPI";
+		};
+		C0517C01000000000000AD03 /* XCLocalSwiftPackageReference "ios-emu/CrowCoreNES" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "ios-emu/CrowCoreNES";
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -2083,6 +2099,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C0517C01000000000000AB03 /* XCLocalSwiftPackageReference "ios-emu/CrowMGBA" */;
 			productName = CrowMGBA;
+		};
+		C0517C01000000000000AC02 /* CrowRetroAPI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C0517C01000000000000AC03 /* XCLocalSwiftPackageReference "ios-emu/CrowRetroAPI" */;
+			productName = CrowRetroAPI;
+		};
+		C0517C01000000000000AD02 /* CrowCoreNES */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C0517C01000000000000AD03 /* XCLocalSwiftPackageReference "ios-emu/CrowCoreNES" */;
+			productName = CrowCoreNES;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

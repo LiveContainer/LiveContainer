@@ -318,7 +318,7 @@ final class CrowLibretroCore: CrowEmuCore {
     }
 
     fileprivate func input(port: UInt32, device: UInt32, index: UInt32, id: UInt32) -> Int16 {
-        guard port == 0, device & UInt32(RETRO_DEVICE_MASK) == UInt32(RETRO_DEVICE_JOYPAD), index == 0 else { return 0 }
+        guard port == 0, device & 0xFF == UInt32(RETRO_DEVICE_JOYPAD), index == 0 else { return 0 }
         let button: CrowEmuButtons
         switch id {
         case UInt32(RETRO_DEVICE_ID_JOYPAD_A): button = .a

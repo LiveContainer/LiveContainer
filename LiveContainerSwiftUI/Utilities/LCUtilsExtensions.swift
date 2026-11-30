@@ -220,7 +220,10 @@ extension LCUtils {
             return false
         }
         
-        if(jitEnabler == .SideJITServer){
+        if jitEnabler == .CrowBuiltIn {
+            // the JIT script arrives base64-encoded for URL schemes; the helper takes it the same way
+            return await CrowJIT.run(op: "enable", script: script, onMessage: onServerMessage)
+        } else if(jitEnabler == .SideJITServer){
             guard
                   let sideJITServerAddress = groupUserDefaults.string(forKey: "LCSideJITServerAddress"),
                   let deviceUDID = groupUserDefaults.string(forKey: "LCDeviceUDID"),

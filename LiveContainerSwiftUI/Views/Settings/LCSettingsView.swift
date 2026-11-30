@@ -18,9 +18,11 @@ enum JITEnablerType : Int, CaseIterable, Identifiable {
     case SideStore = 4
     case StosDebug = 5
     case StosDebugLC = 6
+    case CrowBuiltIn = 7
     
     var displayName: String {
         switch self {
+        case .CrowBuiltIn: "Built-in (needs pairing file, LocalDevVPN)"
         case .StikJIT: "StikDebug"
         case .StikJITLC: "StikDebug (Another LiveContainer/Multitask)"
         case .StosDebug: "StosDebug"
@@ -179,6 +181,7 @@ struct LCSettingsView: View {
                                 .multilineTextAlignment(.trailing)
                         }
                     }
+                    if JITEnabler == .CrowBuiltIn { CrowJITSettings() }
                     Picker(selection: $JITEnabler) {
                         ForEach(JITEnablerType.allCases) { enablerType in
                             Text(enablerType.displayName).tag(enablerType)
@@ -316,6 +319,8 @@ struct LCSettingsView: View {
                             openTwitter()
                         }
                     }
+                    Text("Built-in JIT uses StikJIT (MPL-2.0) from StikDebug (AGPL-3.0) and idevice (MIT).")
+                        .font(.footnote).foregroundStyle(.secondary)
                     HStack {
                         Image("GitHub")
                         Button("Huge_Black") {

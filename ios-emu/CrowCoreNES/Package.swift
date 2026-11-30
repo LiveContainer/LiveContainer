@@ -26,7 +26,6 @@ let package = Package(
                 .define("FCEU_VERSION_NUMERIC", to: "9900"),
                 .define("FRONTEND_SUPPORTS_RGB888"), .define("HAVE_NTSC_FILTER"),
                 .define("HAVE_STRDUP"),
-                .define("_POSIX_C_SOURCE", to: "200809L"),
                 .define("IOS"), .define("NDEBUG"),
             ]
         ),

@@ -46,7 +46,6 @@ let package = Package(
                 .define("IOS"),
                 .define("ARM"),
                 .define("NDEBUG"),
-                .define("_POSIX_C_SOURCE", to: "200809L"),
             ],
             cxxSettings: [
                 .headerSearchPath("."),
@@ -61,7 +60,6 @@ let package = Package(
                 .define("IOS"),
                 .define("ARM"),
                 .define("NDEBUG"),
-                .define("_POSIX_C_SOURCE", to: "200809L"),
             ]
         ),
     ],

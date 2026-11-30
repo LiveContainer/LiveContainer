@@ -25,13 +25,14 @@ enum CrowEmuStorage {
     /// Copies a picked file into Roms/, replacing a file of the same name.
     static func importROM(from picked: URL) throws -> CrowEmuGame {
         let name = picked.lastPathComponent
-        guard CrowEmuSystem(fileName: name) != nil else {
-            throw CrowEmuError.failed("Pick a .gba, .gb or .gbc file. Zipped ROMs are not supported yet.")
+        guard let system = CrowEmuSystem(fileName: name) else {
+            throw CrowEmuError.failed("Pick a .gba, .agb, .gb, .dmg, .gbc, .cgb, .nes, .sfc, .smc, .n64, .z64, .v64 or .nds file. Zipped ROMs are not supported yet.")
         }
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let size = (try? picked.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size <= 64 * 1024 * 1024 else { throw CrowEmuError.failed("This file is too big to be a GBA ROM.") }
+        let maxSize = (system == .nds ? 512 : 64) * 1024 * 1024
+        guard size <= maxSize else { throw CrowEmuError.failed("This ROM file is too big.") }
         let fm = FileManager.default
         try fm.createDirectory(at: romsDir, withIntermediateDirectories: true)
         let dest = romsDir.appendingPathComponent(name)
@@ -59,7 +60,7 @@ struct CrowEmuGame: Identifiable {
     var stateURL: URL { CrowEmuStorage.savesDir.appendingPathComponent(title + ".state1") }
 }
 
-/// Adds the "Play GBA ROM…" flow: file picker, copy into Roms/, then the full-screen player.
+/// Adds the ROM play flow: file picker, copy into Roms/, then the full-screen player.
 /// Each presenter sits on its own background view so iOS 15 doesn't drop one of them.
 struct CrowEmuLauncher: ViewModifier {
     @Binding var picking: Bool

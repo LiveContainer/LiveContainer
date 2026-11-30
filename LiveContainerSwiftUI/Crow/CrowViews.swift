@@ -796,7 +796,7 @@ struct CrowAppPage: View {
             .padding(.horizontal, 20)
             .padding(.top, 8)
             // on top of the safe area (tab bar + download bar inset), so the last block never ends at the glass
-            .padding(.bottom, 40)
+            .padding(.bottom, 120)
         }
         .crowChrome()
         .navigationTitle("")

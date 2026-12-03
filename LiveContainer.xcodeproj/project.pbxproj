@@ -1596,9 +1596,11 @@
 				);
 				MARKETING_VERSION = 3.3.55;
 				NEW_SETTING = "";
+				/* Guests execute on the host main thread; reserve room for deep guest stacks. */
 				OTHER_LDFLAGS = (
 					"-e",
 					_LiveContainerMainC,
+					"-Wl,-stack_size,0x8800000",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = LiveContainer;
@@ -1644,9 +1646,11 @@
 				);
 				MARKETING_VERSION = 3.3.55;
 				NEW_SETTING = "";
+				/* Guests execute on the host main thread; reserve room for deep guest stacks. */
 				OTHER_LDFLAGS = (
 					"-e",
 					_LiveContainerMainC,
+					"-Wl,-stack_size,0x8800000",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = LiveContainer;

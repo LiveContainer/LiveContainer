@@ -271,10 +271,14 @@ bool is_64bit_macho(const char *filepath) {
         return false; // Failed to open file
     }
 
-    uint32_t magic;
-    fread(&magic, sizeof(uint32_t), 1, file);
+    mach_header_64 header = {};
+    size_t len = fread(&header, 1, sizeof(header), file);
     fclose(file);
 
-    // check 64-bit Mach-O magic number
-    return magic == MH_MAGIC_64 || magic == FAT_CIGAM;
+    // fat binary: its slices are checked when it is signed
+    if (len >= sizeof(uint32_t) && header.magic == FAT_CIGAM) {
+        return true;
+    }
+    // thin 64-bit Mach-O for the CPU only: GPU binaries such as Metal archives (cputype applegpu, 0x01000013) are data, not code, and have no room for a code signature
+    return len == sizeof(header) && header.magic == MH_MAGIC_64 && header.cputype == CPU_TYPE_ARM64;
 }

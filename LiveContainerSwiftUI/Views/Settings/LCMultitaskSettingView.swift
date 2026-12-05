@@ -65,6 +65,8 @@ struct LCMultitaskSettingView: View {
                 }
             }
             
+            LCGlassDockSettingsSection() // LiquidGlassDock.swift
+            
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -85,6 +87,7 @@ struct LCMultitaskSettingView: View {
                     Text("lc.settings.hideCollapsedDock".loc)
                 }
             }
+            .modifier(LCClassicDockOnly()) // LiquidGlassDock.swift
         }
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)

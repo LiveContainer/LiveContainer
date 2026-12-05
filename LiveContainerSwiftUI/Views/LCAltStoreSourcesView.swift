@@ -892,6 +892,9 @@ private struct AltStoreSourceSectionView: View {
                 } else {
                     Menu {
                         Button("lc.sources.refresh".loc, systemImage: "arrow.clockwise", action: onRefresh)
+                        Button("lc.sources.copyUrl".loc, systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = item.url.absoluteString
+                        }
                         Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive, action: onRemove)
                     } label: {
                         Image(systemName: "ellipsis.circle")

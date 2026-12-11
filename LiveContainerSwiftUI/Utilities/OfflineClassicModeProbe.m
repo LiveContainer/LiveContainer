@@ -254,7 +254,7 @@ NSNumber *LCGetDefaultClassicMode(NSURL *appURL) {
     });
     
     __block uint32_t sdk = 0;
-    LCParseMachO(executableURL.fileSystemRepresentation, true, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr) {
+    LCParseMachO(executableURL.fileSystemRepresentation, true, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t size) {
         sdk = dyld_get_sdk_version((const struct mach_header *)header);
     });
     

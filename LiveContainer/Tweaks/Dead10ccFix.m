@@ -33,14 +33,17 @@
 Dead10ccFix* fix = nil;
 
 void initDead10ccFix(void) {
+    BOOL isLiveProcess = NSUserDefaults.isLiveProcess;
+    if (!isLiveProcess && !NSUserDefaults.isSharedApp) return;
 
-    if(NSUserDefaults.isLiveProcess) {
-        fix = [[Dead10ccFix alloc] init];
-        [NSNotificationCenter.defaultCenter addObserver:fix selector:@selector(handleAppDidEnterBackground:) name:NSExtensionHostDidEnterBackgroundNotification object:nil];
-    } else if (NSUserDefaults.isSharedApp){
-        fix = [[Dead10ccFix alloc] init];
-        [NSNotificationCenter.defaultCenter addObserver:fix selector:@selector(handleAppDidEnterBackground:) name:@"UIApplicationDidEnterBackgroundNotification" object:nil];
+    BOOL usesAppLifecycle = !isLiveProcess;
+    if (@available(iOS 18.0, *)) {
+        // The hosted scene supplies UIKit lifecycle events through FBSSceneObserver.
+        usesAppLifecycle = YES;
     }
+    NSNotificationName notificationName = usesAppLifecycle ? @"UIApplicationDidEnterBackgroundNotification" : NSExtensionHostDidEnterBackgroundNotification;
+    fix = [[Dead10ccFix alloc] init];
+    [NSNotificationCenter.defaultCenter addObserver:fix selector:@selector(handleAppDidEnterBackground:) name:notificationName object:nil];
 }
 
 

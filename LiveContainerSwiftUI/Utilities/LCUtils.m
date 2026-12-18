@@ -120,7 +120,7 @@
     return [LCCertWrapper certificateWithPKCS12Data:keyData password:password error:nil].organizationalUnit;
 }
 
-+ (void)validateCertificateWithCompletionHandler:(void (^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSString *error))completionHandler {
++ (void)validateCertificateWithCompletionHandler:(void (^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSError *error))completionHandler {
     NSData *data = self.certificateData;
     NSString *password = LCSharedUtils.certificatePassword;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -131,7 +131,7 @@
         NSDate *expirationDate = certificate.notValidAfter;
         NSString *teamId = certificate.organizationalUnit;
         dispatch_async(dispatch_get_main_queue(), ^{
-            completionHandler(status, expirationDate, teamId, status == 2 ? error.localizedDescription : nil);
+            completionHandler(status, expirationDate, teamId, status == 2 ? error : nil);
         });
     });
 }

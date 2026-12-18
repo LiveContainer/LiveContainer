@@ -334,6 +334,9 @@
                 if(patchResult & (PATCH_EXEC_RESULT_SEG_COUNT_MISMATCH | PATCH_EXEC_RESULT_MISALIGNED_LINKEDIT_STRING_POOL)) {
                     info[@"segCountMismatch"] = @YES;
                 }
+            } else {
+                // fix #1803: to make Security's codesign happy we change all slices' file type to MH_DYLIB
+                header->filetype = MH_DYLIB;
             }
             isEncrypted |= LCIsMachOEncrypted(header);
         });
@@ -429,12 +432,16 @@
         __block BOOL encrypted = NO;
         __block BOOL mismatch = NO;
         NSString *error = LCParseMachO(temporaryPath.fileSystemRepresentation, false, ^(const char *slicePath, struct mach_header_64 *header, int fd, void *filePtr, uint64_t size) {
-            if (header->cputype != CPU_TYPE_ARM64) return;
-            hasARM64 = YES;
-            encrypted |= LCIsMachOEncrypted(header);
-            if (!encrypted) {
-                int patchResult = LCPatchExecSlice(path.fileSystemRepresentation, header, size, false);
-                mismatch |= (patchResult & (PATCH_EXEC_RESULT_SEG_COUNT_MISMATCH | PATCH_EXEC_RESULT_MISALIGNED_LINKEDIT_STRING_POOL)) != 0;
+            if (header->cputype == CPU_TYPE_ARM64) {
+                hasARM64 = YES;
+                encrypted |= LCIsMachOEncrypted(header);
+                if (!encrypted) {
+                    int patchResult = LCPatchExecSlice(path.fileSystemRepresentation, header, size, false);
+                    mismatch |= (patchResult & (PATCH_EXEC_RESULT_SEG_COUNT_MISMATCH | PATCH_EXEC_RESULT_MISALIGNED_LINKEDIT_STRING_POOL)) != 0;
+                }
+            } else {
+                // fix #1803: to make Security's codesign happy we change all slices' flie type to MH_DYLIB
+                header->filetype = MH_DYLIB;
             }
         });
         if (!error && (!hasARM64 || encrypted)) {

@@ -429,7 +429,7 @@ struct LCJITLessDiagnoseView : View {
             }
             certTeamId = ou
             if let error {
-                errorInfo = error.loc
+                errorInfo = "\(error.localizedDescription), code: \((error as NSError).code)"
                 errorShow = true
             }
         }

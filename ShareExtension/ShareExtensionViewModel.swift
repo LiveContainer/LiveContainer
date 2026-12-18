@@ -518,13 +518,6 @@ final class ShareExtensionViewModel: ObservableObject {
     }
 
     private func storeBookmark(for fileURL: URL) throws {
-        let accessed = fileURL.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                fileURL.stopAccessingSecurityScopedResource()
-            }
-        }
-
         let bookmark = try fileURL.bookmarkData(
             options: URL.BookmarkCreationOptions(rawValue: 1 << 11),
             includingResourceValuesForKeys: nil,

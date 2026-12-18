@@ -602,6 +602,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     if(isLiveProcess) {
         NSURLSCGuestHooksInit();
+        MultitaskTouchSignalInit(); // closes the glass dock's open keys on a touch in this app
     }
     // ignore setting handler from guest app
     litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, NSSetUncaughtExceptionHandler, hook_do_nothing, nil);

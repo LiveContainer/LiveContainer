@@ -21,7 +21,14 @@
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[UIStackView alloc] initWithFrame:self.view.frame];
-    [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
+    VirtualWindowsHostView *hostView = MultitaskDockManager.shared.windowHostingView;
+    if (!hostView.superview) {
+        UIView *rootView = rootVC.view;
+        UIView *mountView = rootView.subviews.firstObject ?: rootView;
+        hostView.frame = mountView.bounds;
+        [mountView addSubview:hostView];
+    }
+    [hostView addSubview:self.view];
     [rootVC addChildViewController:self];
     
     _dataUUID = dataUUID;

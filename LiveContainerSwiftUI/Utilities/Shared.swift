@@ -59,14 +59,21 @@ class SharedModel: ObservableObject {
             NotificationCenter.default.post(name: .LCUITabSelectionDidChange, object: selectedTab)
         }
     }
-    @Published var deepLink: URL?
+
+    enum AppRequest: Equatable {
+        case open(URL)
+        case install(URL)
+    }
+
+    @Published var appRequest: AppRequest?
+    @Published var settingsDeepLink: URL?
     
     @Published var isHiddenAppUnlocked = false
     @Published var developerMode = false
     // 0 = current liveContainer is the primary one,
     // 2 = current liveContainer is not the primary one
     @Published var multiLCStatus = 0
-    var showsTweaksTab: Bool { multiLCStatus != 2 }
+    @Published var tabLayout = LCTabLayout()
     @Published var isJITModalOpen = false
     
     @Published var enableMultipleWindow = false
@@ -121,14 +128,7 @@ extension LCUITweakHelper: LCUITabSelection {
     @discardableResult
     public static func selectTab(_ tag: String) -> Bool {
         let model = DataManager.shared.model
-        switch tag {
-        case "apps", "settings":
-            break
-        case "tweaks":
-            guard model.showsTweaksTab else { return false }
-        default:
-            guard tabBarItems().contains(where: { $0.tag == tag }) else { return false }
-        }
+        guard model.visibleTabs.contains(where: { $0.id == tag }) else { return false }
         if model.selectedTab != tag {
             model.selectedTab = tag
         }

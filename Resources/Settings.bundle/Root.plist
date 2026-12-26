@@ -8,19 +8,21 @@
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>Title</key>
+			<string>Enable Add-Ons</string>
+			<key>Key</key>
+			<string>LCAddOnsEnabled</string>
+			<key>DefaultValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>Title</key>
 			<string>Wait For Debugger</string>
 			<key>Key</key>
 			<string>LCWaitForDebugger</string>
 			<key>DefaultValue</key>
 			<false/>
-		</dict>
-		<dict>
-			<key>Type</key>
-			<string>PSTextFieldSpecifier</string>
-			<key>Title</key>
-			<string>Selected Bundle</string>
-			<key>Key</key>
-			<string>selected</string>
 		</dict>
 	</array>
 </dict>

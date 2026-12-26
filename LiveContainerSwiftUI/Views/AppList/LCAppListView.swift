@@ -81,8 +81,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     
-    @State private var isViewAppeared = false
-    
     @ObservedObject var searchContext: SearchContext = SearchContext()
     var sortedApps: [LCAppModel] {
         return sharedAppSortManager.sortedApps
@@ -396,22 +394,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             LCCustomSortView()
         }
         .onAppear() {
-            if !isViewAppeared {
-                if let webpageUrlStr = UserDefaults.standard.string(forKey: "webPageToOpen") {
-                    Task { await openWebView(urlString: webpageUrlStr) }
-                    UserDefaults.standard.set(nil, forKey: "webPageToOpen")
-                }
-                
-                guard sharedModel.selectedTab == "apps", let link = sharedModel.deepLink else { return }
-                sharedModel.deepLink = nil
-                handleURL(url: link)
-                isViewAppeared = true
+            if let webpageUrlStr = UserDefaults.standard.string(forKey: "webPageToOpen") {
+                Task { await openWebView(urlString: webpageUrlStr) }
+                UserDefaults.standard.removeObject(forKey: "webPageToOpen")
             }
+            handleAppRequest()
         }
-        .onChange(of: sharedModel.deepLink) { link in
-            guard sharedModel.selectedTab == "apps", let link else { return }
-            sharedModel.deepLink = nil
-            handleURL(url: link)
+        .onChange(of: sharedModel.appRequest) { _ in
+            handleAppRequest()
         }
         .onDrop(of: [.url], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
@@ -425,11 +415,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
             return true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.InstallAppNotification)) { obj in
-            if let obj2 = obj.object as? [String: Any], let installUrl = obj2["url"] as? URL {
-                Task { await installFromUrl(urlStr: installUrl.absoluteString) }
-            }
         }
         .searchable(text: $searchContext.query)
 
@@ -1161,6 +1146,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         UIPasteboard.general.string = errorInfo
     }
     
+    private func handleAppRequest() {
+        guard let request = sharedModel.appRequest else { return }
+        sharedModel.appRequest = nil
+        switch request {
+        case .open(let url):
+            handleURL(url: url)
+        case .install(let url):
+            Task { await installFromUrl(urlStr: url.absoluteString) }
+        }
+    }
+
     func handleURL(url : URL) {
         if url.isFileURL {
             Task { await installFromUrl(urlStr: url.absoluteString) }

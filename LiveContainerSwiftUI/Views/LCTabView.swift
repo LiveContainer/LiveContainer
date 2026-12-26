@@ -9,6 +9,7 @@ import Foundation
 import SwiftUI
 
 struct LCTabView: View {
+    @State private var showHiddenAppsPage = false
     @State var errorShow = false
     @State var crashReportShow = false
     @State var errorInfo = ""
@@ -24,33 +25,13 @@ struct LCTabView: View {
     
     var body: some View {
         TabView(selection: $sharedModel.selectedTab) {
-            ForEach(LCUITweakHelper.tabBarItems(), id: \.tag) { item in
-                LCTabBarItemView(item: item, controllers: addOnControllers)
-                    .ignoresSafeArea(.container)
+            ForEach(sharedModel.visibleTabs) { tab in
+                tabContent(tab)
                     .tabItem {
-                        Label(item.tabBarText, systemImage: item.tabBarSystemImage)
+                        Label(tab.title, systemImage: tab.systemImage)
                     }
-                    .tag(item.tag)
+                    .tag(tab.id)
             }
-
-            LCAppListView()
-                .tabItem {
-                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
-                }
-                .tag("apps")
-            if sharedModel.showsTweaksTab {
-                LCTweaksView()
-                    .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
-                    }
-                    .tag("tweaks")
-            }
-            
-            LCSettingsView()
-                .tabItem {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
-                }
-                .tag("settings")
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
@@ -62,6 +43,11 @@ struct LCTabView: View {
             })
         } message: {
             Text(errorInfo)
+        }
+        .sheet(isPresented: $showHiddenAppsPage) {
+            LCAppListView()
+                .downloadAlert(helper: downloadHelper)
+                .environmentObject(downloadHelper)
         }
         .sheet(isPresented: $crashReportShow) {
             NavigationView {
@@ -112,41 +98,58 @@ struct LCTabView: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.InstallAppNotification)) { notification in
+            if let info = notification.object as? [String: Any], let url = info["url"] as? URL {
+                openAppsPage(.install(url))
+            }
+        }
         .onOpenURL { url in
             dispatchURL(url: url)
         }
     }
     
-    func dispatchURL(url: URL) {
-        repeat {
-            if url.isFileURL {
-                sharedModel.selectedTab = "apps"
-                break
+    @ViewBuilder
+    private func tabContent(_ tab: LCTab) -> some View {
+        switch tab.id {
+        case "apps":
+            LCAppListView()
+        case "tweaks":
+            LCTweaksView()
+        case "settings":
+            LCSettingsView()
+        default:
+            if let item = tab.addOnItem {
+                LCTabBarItemView(item: item, controllers: addOnControllers)
+                    .ignoresSafeArea(.container)
             }
-            if url.scheme?.lowercased() == "sidestore" {
-                sharedModel.selectedTab = "apps"
-                break
-            }
-            
-            guard let host = url.host?.lowercased() else {
-                return
-            }
-            
-            switch host {
-            case "livecontainer-launch", "install", "open-web-page", "open-url":
-                sharedModel.selectedTab = "apps"
-            case "certificate":
-                sharedModel.selectedTab = "settings"
-            default:
-                LCUITweakHelper.handle(url)
-                return
-            }
-            
-        } while(false)
-
-        sharedModel.deepLink = url
+        }
     }
-    
+
+    func dispatchURL(url: URL) {
+        if url.isFileURL || url.scheme?.lowercased() == "sidestore" {
+            openAppsPage(.open(url))
+            return
+        }
+        switch url.host?.lowercased() {
+        case "livecontainer-launch", "install", "open-web-page", "open-url":
+            openAppsPage(.open(url))
+        case "certificate":
+            sharedModel.selectedTab = "settings"
+            sharedModel.settingsDeepLink = url
+        default:
+            LCUITweakHelper.handle(url)
+        }
+    }
+
+    private func openAppsPage(_ request: SharedModel.AppRequest) {
+        sharedModel.appRequest = request
+        if sharedModel.tabLayout.isVisible("apps") {
+            sharedModel.selectedTab = "apps"
+        } else {
+            showHiddenAppsPage = true
+        }
+    }
+
     func closeDuplicatedWindow() {
         if let session = sceneDelegate.window?.windowScene?.session, DataManager.shared.model.mainWindowOpened {
             UIApplication.shared.requestSceneSessionDestruction(session, options: nil) { e in

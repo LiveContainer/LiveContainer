@@ -34,7 +34,14 @@ static NSNotificationName const LCUITabSelectionDidChangeNotification = @"LCUITa
 
 @end
 
+typedef UIViewController * _Nonnull (^LCUISettingsPageBuilder)(void);
+
 @interface LCUITweakHelper : NSObject
+
+// Call once from the AddOn constructor. The host builds the page when the user opens it.
++ (void)registerSettingsPage:(LCUISettingsPageBuilder)builder;
+
++ (nullable LCUISettingsPageBuilder)settingsPageForAddOn:(NSString *)identifier NS_SWIFT_NAME(settingsPage(forAddOn:));
 
 + (void)registerURLHandlerForHost:(NSString*)host handler:(NSObject<LCURLHandler>*)handler;
 + (void)handleURL:(NSURL*)url;

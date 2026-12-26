@@ -53,7 +53,12 @@ struct LCPath {
 }
 
 class SharedModel: ObservableObject {
-    @Published var selectedTab: LCTabIdentifier = .apps
+    @Published var selectedTab: String = "apps" {
+        didSet {
+            guard selectedTab != oldValue else { return }
+            NotificationCenter.default.post(name: .LCUITabSelectionDidChange, object: selectedTab)
+        }
+    }
     @Published var deepLink: URL?
     
     @Published var isHiddenAppUnlocked = false
@@ -61,6 +66,7 @@ class SharedModel: ObservableObject {
     // 0 = current liveContainer is the primary one,
     // 2 = current liveContainer is not the primary one
     @Published var multiLCStatus = 0
+    var showsTweaksTab: Bool { multiLCStatus != 2 }
     @Published var isJITModalOpen = false
     
     @Published var enableMultipleWindow = false
@@ -105,6 +111,29 @@ class SharedModel: ObservableObject {
 class DataManager {
     static let shared = DataManager()
     let model = SharedModel()
+}
+
+extension LCUITweakHelper: LCUITabSelection {
+    public static var selectedTab: String {
+        DataManager.shared.model.selectedTab
+    }
+
+    @discardableResult
+    public static func selectTab(_ tag: String) -> Bool {
+        let model = DataManager.shared.model
+        switch tag {
+        case "apps", "settings":
+            break
+        case "tweaks":
+            guard model.showsTweaksTab else { return false }
+        default:
+            guard tabBarItems().contains(where: { $0.tag == tag }) else { return false }
+        }
+        if model.selectedTab != tag {
+            model.selectedTab = tag
+        }
+        return true
+    }
 }
 
 class AlertHelper<T> : ObservableObject {
@@ -303,14 +332,6 @@ struct JITStreamerEBMountResponse : Codable {
 extension NSNotification {
     static let InstallAppNotification = Notification.Name.init("InstallAppNotification")
 }
-
-public enum LCTabIdentifier: Hashable {
-    case sources
-    case apps
-    case tweaks
-    case settings
-}
-
 
 enum BatchMoveError: LocalizedError {
     case emptySource(URL)

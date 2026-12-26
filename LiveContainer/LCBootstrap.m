@@ -430,7 +430,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     } else {
         tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
     }
-    setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+    setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
 
     // Update TweakLoader symlink
     NSString *tweakLoaderPath = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
@@ -947,12 +947,13 @@ int LiveContainerMain(int argc, char *argv[]) {
             NSString *docPath = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject.path;
             tweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
         }
-        setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+        setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
         extern void DyldHookLoadableIntoProcess(void);
         DyldHookLoadableIntoProcess();
 #endif
         dlopen("@executable_path/Frameworks/TweakLoader.dylib", RTLD_LAZY);
+        dlopen("@executable_path/Frameworks/LCSourceManagerAddOn.dylib", RTLD_LAZY);
     }
 
     int (*LiveContainerSwiftUIMain)(void) = dlsym(LiveContainerSwiftUIHandle, "main");

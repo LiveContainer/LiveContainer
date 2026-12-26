@@ -387,3 +387,29 @@ extension UIViewController {
         }
     }
 }
+
+// TabView can recreate its representables. Keep each controller alive for this window's lifetime.
+@MainActor
+final class LCTabControllerStore: ObservableObject {
+    private var controllers: [String: UIViewController] = [:]
+
+    func controller(for item: LCUITweakTabBarItem) -> UIViewController {
+        if let controller = controllers[item.tag] {
+            return controller
+        }
+        let controller = item.vcBuilder()
+        controllers[item.tag] = controller
+        return controller
+    }
+}
+
+struct LCTabBarItemView: UIViewControllerRepresentable {
+    let item: LCUITweakTabBarItem
+    let controllers: LCTabControllerStore
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        controllers.controller(for: item)
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}

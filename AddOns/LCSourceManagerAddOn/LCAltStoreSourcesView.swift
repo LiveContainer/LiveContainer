@@ -9,6 +9,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import CryptoKit
+import Combine
 
 struct AltStoreSourceAppVersion: Identifiable, Hashable {
     let id = UUID()
@@ -483,18 +484,31 @@ private extension Color {
     }
 }
 
+@MainActor
+final class LCSourceURLHandler: NSObject, LCURLHandler, ObservableObject {
+    @objc static let shared = LCSourceURLHandler()
+    let tabs = NSClassFromString("LCUITweakHelper") as? LCUITabSelection.Type
+    @Published var pendingURL: URL?
+
+    func handle(_ url: URL) {
+        guard tabs?.selectTab("sources") == true else { return }
+        pendingURL = url
+    }
+
+    @objc func makeViewController() -> UIViewController {
+        UIHostingController(rootView: LCSourcesView(handler: self))
+    }
+}
+
 struct LCSourcesView: View {
     @StateObject private var viewModel = AltStoreSourcesViewModel()
     @State private var errorMessage: String?
     @State private var sourcePendingRemoval: AltStoreSourcesViewModel.SourceItem?
-    @ObservedObject public var searchContext: SearchContext = SearchContext()
+    @StateObject private var searchContext = SearchContext()
     @State private var expandedSources: Set<URL> = []
     @State private var isManagingSources = false
-    
-    @EnvironmentObject private var sharedModel : SharedModel
-    
-    @State private var isViewAppeared = false
-    
+    @ObservedObject var handler: LCSourceURLHandler
+
     var body: some View {
         NavigationView {
             Group {
@@ -611,32 +625,16 @@ struct LCSourcesView: View {
             }
         }
         .searchable(text: $searchContext.query, placement: .navigationBarDrawer(displayMode: .always))
-
-        .onAppear {
-            if sharedModel.selectedTab == .sources {
-                viewModel.loadSourcesIfNeeded()
-            }
-            expandedSources = []
-            if !isViewAppeared {
-                guard sharedModel.selectedTab == .sources, let link = sharedModel.deepLink else { return }
-                sharedModel.deepLink = nil
-                handleURL(url: link)
-                isViewAppeared = true
-            }
+        .onAppear(perform: activateIfSelected)
+        .onReceive(NotificationCenter.default.publisher(for: .LCUITabSelectionDidChange)) { _ in
+            activateIfSelected()
         }
-        .onChange(of: sharedModel.selectedTab) { tab in
-            if tab == .sources {
-                viewModel.loadSourcesIfNeeded()
-            }
+        .onChange(of: handler.pendingURL) { _ in
+            activateIfSelected()
         }
         .onChange(of: viewModel.sources) { newSources in
             let newSet = Set(newSources.map { $0.id })
             expandedSources = expandedSources.intersection(newSet)
-        }
-        .onChange(of: sharedModel.deepLink) { link in
-            guard sharedModel.selectedTab == .sources, let link else { return }
-            sharedModel.deepLink = nil
-            handleURL(url: link)
         }
     }
     
@@ -692,14 +690,13 @@ struct LCSourcesView: View {
             errorMessage = "lc.sources.error.missingDownload".loc
             return
         }
-        withAnimation {
-            DataManager.shared.model.selectedTab = .apps
+        let selectedApps = withAnimation {
+            handler.tabs?.selectTab("apps") == true
         }
+        guard selectedApps else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             NotificationCenter.default.post(name: NSNotification.InstallAppNotification, object: ["url": downloadURL])
         }
-
-
     }
     
     private func toggleExpansion(for id: URL) {
@@ -712,20 +709,14 @@ struct LCSourcesView: View {
         }
     }
     
-    func handleURL(url : URL) {
-        if url.host == "source" {
-            if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                var sourceUrl : String? = nil
-                for queryItem in components.queryItems ?? [] {
-                    if queryItem.name == "url", let installUrl1 = queryItem.value {
-                        sourceUrl = installUrl1
-                    }
-                }
-                if let sourceUrl {
-                    DataManager.shared.model.selectedTab = .sources
-                    Task { await handleAddSource(sourceUrl) }
-                }
-            }
+    private func activateIfSelected() {
+        guard handler.tabs?.selectedTab == "sources" else { return }
+        viewModel.loadSourcesIfNeeded()
+        guard let url = handler.pendingURL else { return }
+        handler.pendingURL = nil
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if let sourceURL = components?.queryItems?.first(where: { $0.name == "url" })?.value {
+            Task { await handleAddSource(sourceURL) }
         }
     }
 }

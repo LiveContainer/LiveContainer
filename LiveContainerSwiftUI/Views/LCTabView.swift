@@ -18,36 +18,39 @@ struct LCTabView: View {
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
+    @StateObject private var addOnControllers = LCTabControllerStore()
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     var body: some View {
         TabView(selection: $sharedModel.selectedTab) {
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCSourcesView()
+            ForEach(LCUITweakHelper.tabBarItems(), id: \.tag) { item in
+                LCTabBarItemView(item: item, controllers: addOnControllers)
+                    .ignoresSafeArea(.container)
                     .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
+                        Label(item.tabBarText, systemImage: item.tabBarSystemImage)
                     }
-                    .tag(LCTabIdentifier.sources)
+                    .tag(item.tag)
             }
+
             LCAppListView()
                 .tabItem {
                     Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
                 }
-                .tag(LCTabIdentifier.apps)
-            if DataManager.shared.model.multiLCStatus != 2 {
+                .tag("apps")
+            if sharedModel.showsTweaksTab {
                 LCTweaksView()
                     .tabItem{
                         Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
                     }
-                    .tag(LCTabIdentifier.tweaks)
+                    .tag("tweaks")
             }
             
             LCSettingsView()
                 .tabItem {
                     Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
                 }
-                .tag(LCTabIdentifier.settings)
+                .tag("settings")
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
@@ -117,11 +120,11 @@ struct LCTabView: View {
     func dispatchURL(url: URL) {
         repeat {
             if url.isFileURL {
-                sharedModel.selectedTab = .apps
+                sharedModel.selectedTab = "apps"
                 break
             }
             if url.scheme?.lowercased() == "sidestore" {
-                sharedModel.selectedTab = .apps
+                sharedModel.selectedTab = "apps"
                 break
             }
             
@@ -131,12 +134,11 @@ struct LCTabView: View {
             
             switch host {
             case "livecontainer-launch", "install", "open-web-page", "open-url":
-                sharedModel.selectedTab = .apps
+                sharedModel.selectedTab = "apps"
             case "certificate":
-                sharedModel.selectedTab = .settings
-            case "source":
-                sharedModel.selectedTab = .sources
+                sharedModel.selectedTab = "settings"
             default:
+                LCUITweakHelper.handle(url)
                 return
             }
             

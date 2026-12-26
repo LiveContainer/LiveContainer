@@ -9,6 +9,7 @@
 #include "LCAppInfo.h"
 #include "../LiveContainer/LCSharedUtils.h"
 #include "Utilities/LCUtils.h"
+#include "Utilities/LCUITweakHelper.h"
 #include "Utilities/unarchive.h"
 #include "MultitaskSupport/AppSceneViewController.h"
 #include "MultitaskSupport/DecoratedAppSceneViewController.h"

@@ -212,7 +212,7 @@ struct LCSettingsView: View {
                         LCTabManagementView()
                     }
                     Stepper("lc.settings.iconColumns %lld".localizeWithFormat(iconColumns), value: $iconColumns, in: 3...(SharedModel.isPhone ? 6 : 10))
-                        .disabled(!sharedModel.canEditAppGrid)
+
                     if #available(iOS 18.0, *) {
                         Toggle(isOn: $darkModeIcon) {
                             Text("lc.settings.darkModeIcon".loc)

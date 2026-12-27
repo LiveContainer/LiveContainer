@@ -13,6 +13,42 @@ struct LCAppStorageItem: Identifiable {
     let containerDetails: [LCAppStorageContainerItem]
 }
 
+enum LCStorageAppSortOrder {
+    case totalSize
+    case alphabetical
+    case reverseAlphabetical
+    case installationDate
+    case lastLaunched
+
+    func displayDate(for item: LCAppStorageItem) -> Date? {
+        let info = item.appModel.appInfo
+        return self == .installationDate ? info.installationDate : info.lastLaunched
+    }
+
+    func precedes(_ lhs: LCAppStorageItem, _ rhs: LCAppStorageItem) -> Bool {
+        switch self {
+        case .totalSize:
+            if lhs.totalSize != rhs.totalSize {
+                return lhs.totalSize > rhs.totalSize
+            }
+        case .installationDate, .lastLaunched:
+            let lhsDate = displayDate(for: lhs) ?? .distantPast
+            let rhsDate = displayDate(for: rhs) ?? .distantPast
+            if lhsDate != rhsDate {
+                return lhsDate > rhsDate
+            }
+        case .alphabetical, .reverseAlphabetical:
+            break
+        }
+
+        let nameOrder = lhs.appModel.displayName.localizedCaseInsensitiveCompare(rhs.appModel.displayName)
+        if nameOrder == .orderedSame {
+            return (lhs.appModel.appInfo.bundlePath() ?? "") < (rhs.appModel.appInfo.bundlePath() ?? "")
+        }
+        return nameOrder == (self == .reverseAlphabetical ? .orderedDescending : .orderedAscending)
+    }
+}
+
 struct LCAppStorageContainerItem: Identifiable {
     let id: UUID
     let name: String
@@ -230,12 +266,7 @@ final class LCStorageManagementModel: ObservableObject {
             }
         }
 
-        return appItems.sorted {
-            if $0.totalSize == $1.totalSize {
-                return ($0.appModel.displayName).localizedCaseInsensitiveCompare($1.appModel.displayName) == .orderedAscending
-            }
-            return $0.totalSize > $1.totalSize
-        }
+        return appItems
     }
 
     nonisolated private static func calculateCombinedSize(of urls: [URL]) async throws -> Int64 {

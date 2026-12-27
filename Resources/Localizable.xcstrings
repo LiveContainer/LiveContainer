@@ -1,70 +1,19 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "lc.appList.folder" : {
+    "lc.addOns.builtIn" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Folder"
+            "value" : "Built-In Add-Ons"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "文件夹"
-          }
-        }
-      }
-    },
-    "lc.appList.editLayout" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit Layout"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "编辑布局"
-          }
-        }
-      }
-    },
-    "lc.settings.iconColumns %lld" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Icons per row: %lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每行图标数：%lld"
-          }
-        }
-      }
-    },
-    "lc.addOns.title" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add-Ons"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "插件管理"
+            "value" : "内置插件"
           }
         }
       }
@@ -82,40 +31,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "启用插件"
-          }
-        }
-      }
-    },
-    "lc.addOns.restart" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restart LiveContainer after installing, enabling, or disabling add-ons. You can also turn off all add-ons in the iOS Settings app."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安装、启用或停用插件后，请重启 LiveContainer。也可在系统“设置”中关闭所有插件。"
-          }
-        }
-      }
-    },
-    "lc.addOns.builtIn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Built-In Add-Ons"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "内置插件"
           }
         }
       }
@@ -150,6 +65,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将可信的 .dylib 文件或 .framework 包直接移入 Tweaks/UIAddOns 即可安装。"
+          }
+        }
+      }
+    },
+    "lc.addOns.reserved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UIAddOns is reserved for LiveContainer add-ons."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "UIAddOns 是 LiveContainer 插件的专用目录。"
+          }
+        }
+      }
+    },
+    "lc.addOns.restart" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart LiveContainer after installing, enabling, or disabling add-ons. You can also turn off all add-ons in the iOS Settings app."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装、启用或停用插件后，请重启 LiveContainer。也可在系统“设置”中关闭所有插件。"
           }
         }
       }
@@ -205,19 +154,19 @@
         }
       }
     },
-    "lc.addOns.reserved" : {
+    "lc.addOns.title" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "UIAddOns is reserved for LiveContainer add-ons."
+            "value" : "Add-Ons"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "UIAddOns 是 LiveContainer 插件的专用目录。"
+            "value" : "插件管理"
           }
         }
       }
@@ -2756,6 +2705,23 @@
         }
       }
     },
+    "lc.appList.editLayout" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Layout"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑布局"
+          }
+        }
+      }
+    },
     "lc.appList.enterUrlTip" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2853,6 +2819,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸入網址或網址方案"
+          }
+        }
+      }
+    },
+    "lc.appList.folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹"
           }
         }
       }
@@ -22282,6 +22265,23 @@
         }
       }
     },
+    "lc.settings.iconColumns %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Icons Per Row: %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "每行图标数：%lld"
+          }
+        }
+      }
+    },
     "lc.settings.importCertFromBuiltinSideStore" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -31233,6 +31233,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "临时文件"
+          }
+        }
+      }
+    },
+    "lc.storage.totalSize" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Total Size"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "总大小"
           }
         }
       }

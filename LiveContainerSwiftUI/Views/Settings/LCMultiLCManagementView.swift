@@ -116,6 +116,14 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
         .onAppear {
             reloadLaunchPriorityItems()
         }
+        .alert("lc.common.error".loc, isPresented: $errorShow){
+        } message: {
+            Text(errorInfo)
+        }
+        .alert("lc.common.success".loc, isPresented: $successShow){
+        } message: {
+            Text(successInfo)
+        }
         .alert("lc.settings.multiLCInstall".loc, isPresented: $installLC2Alert.show) {
             if(UserDefaults.sideStoreExist()) {
                 Button {
@@ -186,7 +194,7 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
     }
 
     func installAnotherLC(name: String) async {
-        if !LCUtils.isAppGroupAltStoreLike() {
+        if LCSharedUtils.appGroupID() == nil {
             errorInfo = "lc.settings.unsupportedInstallMethod".loc
             errorShow = true
             return;

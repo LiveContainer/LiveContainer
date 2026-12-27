@@ -22061,6 +22061,30 @@
         }
       }
     },
+    "lc.settings.collapseDockOnLaunch" : {
+      "comment" : "lc.settings.collapseDockOnLaunch",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start with Dock Collapsed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动时收起 Dock"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟動時收起 Dock"
+          }
+        }
+      }
+    },
     "lc.settings.importCertFromBuiltinSideStore" : {
       "extractionState" : "stale",
       "localizations" : {

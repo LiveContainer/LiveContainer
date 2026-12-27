@@ -18,6 +18,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
+    @AppStorage("LCDockStartCollapsed", store: LCUtils.appGroupUserDefault) var dockStartCollapsed: Bool = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     
     var body: some View {
@@ -83,6 +84,9 @@ struct LCMultitaskSettingView: View {
                 .padding(.vertical, 4)
                 Toggle(isOn: $hideCollapsedDock) {
                     Text("lc.settings.hideCollapsedDock".loc)
+                }
+                Toggle(isOn: $dockStartCollapsed) {
+                    Text("lc.settings.collapseDockOnLaunch".loc)
                 }
             }
         }

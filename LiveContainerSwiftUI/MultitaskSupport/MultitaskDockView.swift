@@ -132,7 +132,7 @@ class AppInfoProvider {
     
     @Published var apps: [DockAppModel] = []
     @Published var isVisible: Bool = false
-    @Published @objc var isCollapsed: Bool = false
+    @Published @objc var isCollapsed: Bool = LCUtils.appGroupUserDefault.bool(forKey: "LCDockStartCollapsed")
     @Published var isDockHidden: Bool = false
     @Published var settingsChanged: Bool = false
 

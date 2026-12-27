@@ -6,20 +6,23 @@
 //
 
 import Foundation
+import Combine
 
-class LCContainer : ObservableObject, Hashable {
-    @Published var folderName : String
-    @Published var name : String
-    @Published var isShared : Bool
+@objc(LCContainer)
+@objcMembers
+class LCContainer: NSObject, ObservableObject {
+    @Published dynamic var folderName : String
+    @Published dynamic var name : String
+    @Published dynamic var isShared : Bool
     
-    @Published var storageBookMark: Data?
-    @Published var resolvedContainerURL: URL?
-    @Published var bookmarkResolved = false
-    var bookmarkResolveContinuation: UnsafeContinuation<(), Never>? = nil
+    @Published dynamic var storageBookMark: Data?
+    @Published dynamic var resolvedContainerURL: URL?
+    @Published dynamic var bookmarkResolved = false
+    @nonobjc var bookmarkResolveContinuation: UnsafeContinuation<(), Never>? = nil
     
-    @Published var isolateAppGroup : Bool
+    @Published dynamic var isolateAppGroup : Bool
 
-    @Published var spoofIdentifierForVendor : Bool {
+    @Published dynamic var spoofIdentifierForVendor : Bool {
         didSet {
             if spoofIdentifierForVendor && spoofedIdentifier == nil {
                 spoofedIdentifier = UUID().uuidString
@@ -74,6 +77,7 @@ class LCContainer : ObservableObject, Hashable {
         self.spoofIdentifierForVendor = spoofIdentifierForVendor
         self.storageBookMark = bookmarkData
         self.resolvedContainerURL = resolvedContainerURL
+        super.init()
     }
     
     convenience init(infoDict : [String : Any], isShared : Bool) {
@@ -170,18 +174,10 @@ class LCContainer : ObservableObject, Hashable {
         spoofIdentifierForVendor = infoDict["spoofIdentifierForVendor"] as? Bool ?? false
         spoofedIdentifier = infoDict["spoofedIdentifierForVendor"] as? String
     }
-    
-    static func == (lhs: LCContainer, rhs: LCContainer) -> Bool {
-        return lhs === rhs
-    }
-    
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(ObjectIdentifier(self))
-    }
 }
 
 extension LCAppInfo {
-    var containers : [LCContainer] {
+    @objc var containers : [LCContainer] {
         get {
             if self is BuiltInSideStoreAppInfo {
                 let container = LCContainer(folderName: "", name: "SideStore", isShared: false)

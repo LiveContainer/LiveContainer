@@ -68,10 +68,10 @@ extension LCAppListViewController {
         ])
     }
 
-    func showRunWhenMultitaskAlert() async -> Bool? {
+    func showRunWhenMultitaskAlert() async -> Bool {
         let alert = UIAlertController(title: "lc.webView.runApp".loc,
                                       message: "lc.appBanner.confirmRunWhenMultitasking".loc, preferredStyle: .alert)
-        return await choose(alert, choices: [("lc.common.continue".loc, .destructive, true)])
+        return await choose(alert, choices: [("lc.common.continue".loc, .destructive, true)]) ?? false
     }
 
     func choose<T>(_ alert: UIAlertController, choices: [(String, UIAlertAction.Style, T)],

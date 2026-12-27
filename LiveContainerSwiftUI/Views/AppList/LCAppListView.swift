@@ -301,18 +301,4 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
     func closeNavigationView() {
         navigationController?.popToRootViewController(animated: true)
     }
-
-    func changeAppVisibility(app: LCAppModel) {
-        let schemes = UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes")
-        let urls = app.appInfo.urlSchemes() as? [String] ?? []
-        if app.appInfo.isHidden {
-            sharedModel.apps.removeAll { $0 === app }
-            if !sharedModel.hiddenApps.contains(app) { sharedModel.hiddenApps.append(app) }
-            schemes.removeObjects(in: urls)
-        } else {
-            sharedModel.hiddenApps.removeAll { $0 === app }
-            if !sharedModel.apps.contains(app) { sharedModel.apps.append(app) }
-            schemes.addObjects(from: urls)
-        }
-    }
 }

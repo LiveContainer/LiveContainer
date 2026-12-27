@@ -185,6 +185,24 @@ public struct TextFieldAlertModifier: ViewModifier {
 
 }
 
+extension UINavigationBar {
+    func attachProgressView(_ progressView: UIProgressView) {
+        // The bar itself also includes the large title and stacked search field.
+        let buttonRow = subviews.first {
+            let name = NSStringFromClass($0.classForCoder)
+            return name == "_UINavigationBarContentView" || name == "UIKit.NavigationBarContentView"
+        } ?? self
+        guard progressView.superview !== buttonRow else { return }
+        progressView.translatesAutoresizingMaskIntoConstraints = false
+        buttonRow.addSubview(progressView)
+        NSLayoutConstraint.activate([
+            progressView.leadingAnchor.constraint(equalTo: buttonRow.leadingAnchor),
+            progressView.trailingAnchor.constraint(equalTo: buttonRow.trailingAnchor),
+            progressView.bottomAnchor.constraint(equalTo: buttonRow.bottomAnchor)
+        ])
+    }
+}
+
 struct NavigationBarProgressModifier: ViewModifier {
     @Binding var show: Bool
     @Binding var progress: Float
@@ -232,23 +250,7 @@ private struct NavigationBarProgressView: UIViewControllerRepresentable {
             guard let navigationBar = self.navigationController?.navigationBar, progressView == nil else { return }
 
             let barProgress = UIProgressView(progressViewStyle: .bar)
-            barProgress.translatesAutoresizingMaskIntoConstraints = false
-            var contentView : UIView? = nil
-            for curView in navigationBar.subviews {
-                if NSStringFromClass(curView.classForCoder) == "_UINavigationBarContentView" ||
-                    NSStringFromClass(curView.classForCoder) == "UIKit.NavigationBarContentView" {
-                    contentView = curView
-                    break
-                }
-            }
-            if let contentView {
-                contentView.addSubview(barProgress)
-                NSLayoutConstraint.activate([
-                    barProgress.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-                    barProgress.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-                    barProgress.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
-                ])
-            }
+            navigationBar.attachProgressView(barProgress)
             self.progressView = barProgress
         }
 

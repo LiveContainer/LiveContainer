@@ -51,7 +51,7 @@ struct LCSettingsView: View {
     @AppStorage("LCOpenWebPageWithoutAsking") var silentOpenWebPage = false
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
-    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
+    @AppStorage("LCIconColumns", store: LCUtils.appGroupUserDefault) private var iconColumns = LCAppGridLayout.defaultColumns
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
@@ -211,9 +211,8 @@ struct LCSettingsView: View {
                     NavigationLink("lc.addOns.tabs".loc) {
                         LCTabManagementView()
                     }
-                    Toggle(isOn: $dynamicColors) {
-                        Text("lc.settings.dynamicColors".loc)
-                    }
+                    Stepper("lc.settings.iconColumns %lld".localizeWithFormat(iconColumns), value: $iconColumns, in: 3...(SharedModel.isPhone ? 6 : 10))
+                        .disabled(!sharedModel.canEditAppGrid)
                     if #available(iOS 18.0, *) {
                         Toggle(isOn: $darkModeIcon) {
                             Text("lc.settings.darkModeIcon".loc)
@@ -222,8 +221,6 @@ struct LCSettingsView: View {
                     
                 } header: {
                     Text("lc.settings.interface".loc)
-                } footer: {
-                    Text("lc.settings.dynamicColors.desc".loc)
                 }
                 Section{
                     Toggle(isOn: $frameShortIcon) {

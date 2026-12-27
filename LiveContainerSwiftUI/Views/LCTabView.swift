@@ -113,6 +113,7 @@ struct LCTabView: View {
         switch tab.id {
         case "apps":
             LCAppListView()
+                .ignoresSafeArea(.container)
         case "tweaks":
             LCTweaksView()
         case "settings":

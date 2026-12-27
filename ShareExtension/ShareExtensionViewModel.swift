@@ -12,7 +12,6 @@ final class ShareExtensionViewModel: ObservableObject {
     @Published var isLaunching = false
     @Published var errorMessage: String?
 
-    var allApps: [ShareApp] = []
     var sharedDefaults: UserDefaults?
     var privateDocURL: URL?
     var privateDocAccessing = false
@@ -24,7 +23,6 @@ final class ShareExtensionViewModel: ObservableObject {
         appGroupRootURL = LCSharedUtils.appGroupPath()?.appendingPathComponent("LiveContainer")
         privateDocURL = Self.resolvePrivateDocURL(sharedDefaults: sharedDefaults)
         privateDocAccessing = privateDocURL != nil
-        reloadApps()
     }
 
     deinit {
@@ -68,7 +66,6 @@ final class ShareExtensionViewModel: ObservableObject {
                 return
             }
             hiddenUnlocked = true
-            rebuildVisibleApps()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -159,83 +156,20 @@ final class ShareExtensionViewModel: ObservableObject {
         if let appGroupRootURL {
             apps.append(contentsOf: loadApps(root: appGroupRootURL, isShared: true))
         }
+
+        func gridApps(hidden: Bool) -> [ShareApp] {
+            let items = apps.filter { $0.isHidden == hidden }
+            guard let sharedDefaults else { return items }
+            let order = LCAppGridOrder(hidden: hidden, defaults: sharedDefaults, canWrite: false)
+            return order.restore(items, id: \.gridIdentifier)
+        }
+
+        var visible = gridApps(hidden: false)
         if let builtInSideStore = loadBuiltInSideStoreApp() {
-            apps.append(builtInSideStore)
+            visible.append(builtInSideStore)
         }
-
-        allApps = apps
-        rebuildVisibleApps()
-    }
-
-    func rebuildVisibleApps() {
-        let sorted = sortApps(allApps)
-        visibleApps = sorted.filter { !$0.isHidden }
-        hiddenApps = sorted.filter { $0.isHidden }
-    }
-
-    private func sortApps(_ apps: [ShareApp]) -> [ShareApp] {
-        let regularApps = apps.filter { !$0.isBuiltInSideStore }
-        let sideStoreApps = apps.filter { $0.isBuiltInSideStore }
-        let sortType = sharedDefaults?.string(forKey: "LCAppSortType") ?? "default"
-        let sorted: [ShareApp]
-
-        switch sortType {
-        case "alphabetical":
-            sorted = regularApps.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        case "reverse_alphabetical":
-            sorted = regularApps.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedDescending }
-        case "last_launched":
-            let dated = regularApps.compactMap { app -> (ShareApp, Date)? in
-                guard let lastLaunched = app.lastLaunched else {
-                    return nil
-                }
-                return (app, lastLaunched)
-            }
-            .sorted { $0.1 > $1.1 }
-            .map { $0.0 }
-            let undated = regularApps.filter { $0.lastLaunched == nil }
-            sorted = dated + undated
-        case "installationDate":
-            let dated = regularApps.compactMap { app -> (ShareApp, Date)? in
-                guard let installationDate = app.installationDate else {
-                    return nil
-                }
-                return (app, installationDate)
-            }
-            .sorted { $0.1 > $1.1 }
-            .map { $0.0 }
-            let undated = regularApps.filter { $0.installationDate == nil }
-            sorted = dated + undated
-        case "custom":
-            sorted = sortByCustomOrder(regularApps)
-        default:
-            sorted = regularApps
-        }
-
-        return sorted + sideStoreApps
-    }
-
-    private func sortByCustomOrder(_ apps: [ShareApp]) -> [ShareApp] {
-        guard let customSortOrder = sharedDefaults?.array(forKey: "LCCustomSortOrder") as? [String],
-              !customSortOrder.isEmpty else {
-            return apps.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        }
-
-        var sortedApps: [ShareApp] = []
-        var remainingApps = apps
-        for uniqueID in customSortOrder {
-            if let index = remainingApps.firstIndex(where: { uniqueID == uniqueIdentifier(for: $0) }) {
-                sortedApps.append(remainingApps.remove(at: index))
-            }
-        }
-
-        remainingApps.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        sortedApps.append(contentsOf: remainingApps)
-        return sortedApps
-    }
-
-    private func uniqueIdentifier(for app: ShareApp) -> String {
-        "\(app.bundleIdentifier):\(app.relativeBundlePath)"
+        visibleApps = visible
+        hiddenApps = gridApps(hidden: true)
     }
 
     private func loadApps(root: URL, isShared: Bool) -> [ShareApp] {
@@ -288,8 +222,6 @@ final class ShareExtensionViewModel: ObservableObject {
             isJITNeeded: appInfo["isJITNeeded"] as? Bool ?? false,
             containers: usableContainers,
             iconURL: iconURL(for: appURL),
-            lastLaunched: appInfo["lastLaunched"] as? Date,
-            installationDate: appInfo["installationDate"] as? Date,
             isBuiltInSideStore: false
         )
     }
@@ -321,8 +253,6 @@ final class ShareExtensionViewModel: ObservableObject {
             isJITNeeded: false,
             containers: [container],
             iconURL: builtInSideStoreIconURL(),
-            lastLaunched: nil,
-            installationDate: nil,
             isBuiltInSideStore: true
         )
     }

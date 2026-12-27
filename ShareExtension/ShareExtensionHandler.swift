@@ -26,4 +26,9 @@ final class ShareExtensionHandler: UIViewController {
     override func beginRequest(with context: NSExtensionContext) {
         viewModel.loadPayload(from: context)
     }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        viewModel.reloadApps()
+    }
 }

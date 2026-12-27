@@ -10,8 +10,15 @@ struct LCTab: Identifiable {
 struct LCTabLayout {
     private static let orderKey = "LCTabOrder"
     private static let hiddenKey = "LCHiddenTabs"
+    private static let startupKey = "LCStartupTab"
     private var order = UserDefaults.standard.stringArray(forKey: orderKey) ?? []
     private var hidden = Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? [])
+
+    var startupTabID = UserDefaults.standard.string(forKey: startupKey) ?? "apps" {
+        didSet {
+            UserDefaults.standard.set(startupTabID, forKey: Self.startupKey)
+        }
+    }
 
     func sorted(_ tabs: [LCTab]) -> [LCTab] {
         tabs.sorted {
@@ -59,10 +66,12 @@ extension SharedModel {
         tabs.filter { tabLayout.isVisible($0.id) }
     }
 
-    func ensureSelectedTabIsVisible() {
-        let visible = visibleTabs
-        if !visible.contains(where: { $0.id == selectedTab }) {
-            selectedTab = visible.first?.id ?? "settings"
+    func selectStartupTab() {
+        let available = Set(visibleTabs.map(\.id))
+        if available.contains(tabLayout.startupTabID) {
+            selectedTab = tabLayout.startupTabID
+        } else {
+            selectedTab = available.contains("apps") ? "apps" : "settings"
         }
     }
 }

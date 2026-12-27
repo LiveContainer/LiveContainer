@@ -102,7 +102,24 @@ struct LCTabManagementView: View {
     @EnvironmentObject private var model: SharedModel
 
     var body: some View {
+        let visibleTabs = model.visibleTabs
+        let startupID = model.tabLayout.startupTabID
         List {
+            Section {
+                Picker("lc.addOns.startupTab".loc, selection: $model.tabLayout.startupTabID) {
+                    if !visibleTabs.contains(where: { $0.id == startupID }) {
+                        let title = model.tabs.first { $0.id == startupID }?.title ?? startupID
+                        Text(title)
+                            .tag(startupID)
+                            .disabled(true)
+                    }
+                    ForEach(visibleTabs) { tab in
+                        Label(tab.title, systemImage: tab.systemImage).tag(tab.id)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
             Section {
                 ForEach(model.tabs) { tab in
                     if tab.id == "settings" {
@@ -112,7 +129,9 @@ struct LCTabManagementView: View {
                             get: { model.tabLayout.isVisible(tab.id) },
                             set: { visible in
                                 model.tabLayout.setVisible(visible, for: tab.id)
-                                model.ensureSelectedTabIsVisible()
+                                if !visible && model.selectedTab == tab.id {
+                                    model.selectStartupTab()
+                                }
                             }
                         )) {
                             Label(tab.title, systemImage: tab.systemImage)

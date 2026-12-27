@@ -25,6 +25,7 @@ NS_SWIFT_UI_ACTOR
 
 // Posted on the main thread with the newly selected tag as the object.
 static NSNotificationName const LCUITabSelectionDidChangeNotification = @"LCUITabSelectionDidChangeNotification";
+static NSNotificationName const LCUIAppListDidChangeNotification = @"LCUIAppListDidChangeNotification";
 
 @interface LCUITweakTabBarItem : NSObject
 @property UIViewController* (^vcBuilder)(void);

@@ -120,6 +120,23 @@
         }
       }
     },
+    "lc.addOns.startupTab" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default Launch Tab"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认启动页"
+          }
+        }
+      }
+    },
     "lc.addOns.tabs" : {
       "extractionState" : "manual",
       "localizations" : {

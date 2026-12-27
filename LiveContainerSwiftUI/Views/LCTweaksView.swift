@@ -382,6 +382,11 @@ struct LCTweakFolderView : View {
                 let isFramework = toPath.lastPathComponent.hasSuffix(".framework")
                 let isTweak = toPath.lastPathComponent.hasSuffix(".dylib")
                 self.tweakItems.append(LCTweakItem(fileUrl: toPath, isFolder: false, isFramework: isFramework, isTweak: isTweak, isEnabled: true))
+                
+                try await LCUtils.signTweaks(tweakFolderUrl: toPath, force: true) { p in
+                    isTweakSigning = true
+                }
+                isTweakSigning = false
             }
         } catch {
             errorInfo = error.localizedDescription

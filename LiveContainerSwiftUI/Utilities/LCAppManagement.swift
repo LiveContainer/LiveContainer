@@ -70,6 +70,7 @@ extension LCUITweakHelper {
         } else {
             DataManager.shared.model.apps.append(app)
         }
+        DataManager.shared.model.refreshAppIndexes()
     }
 
     public static func removeApp(_ app: LCAppModel) {
@@ -80,6 +81,7 @@ extension LCUITweakHelper {
     
     public static func updateVisibility(_ app: LCAppModel) {
         DataManager.shared.model.updateVisibility(of: app)
+        DataManager.shared.model.refreshAppIndexes()
     }
 
 }

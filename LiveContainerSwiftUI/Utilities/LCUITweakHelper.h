@@ -21,6 +21,9 @@ NS_SWIFT_UI_ACTOR
 @property(class, nonatomic, readonly) NSString *selectedTab;
 // Returns NO for unregistered or unavailable tabs.
 + (BOOL)selectTab:(NSString *)tag;
+// Set a registered tab's badge for this session, even while hidden. Pass nil to clear it.
+// Returns NO if the tag is unknown.
++ (BOOL)setBadge:(nullable NSString *)text forTab:(NSString *)tag;
 @end
 
 // Posted on the main thread with the newly selected tag as the object.

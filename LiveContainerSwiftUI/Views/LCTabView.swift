@@ -30,6 +30,7 @@ struct LCTabView: View {
                     .tabItem {
                         Label(tab.title, systemImage: tab.systemImage)
                     }
+                    .badge(sharedModel.tabBadges[tab.id].map { Text(verbatim: $0) })
                     .tag(tab.id)
             }
         }

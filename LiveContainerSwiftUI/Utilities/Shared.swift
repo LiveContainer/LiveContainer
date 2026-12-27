@@ -74,6 +74,7 @@ class SharedModel: ObservableObject {
     // 2 = current liveContainer is not the primary one
     @Published var multiLCStatus = 0
     @Published var tabLayout = LCTabLayout()
+    @Published var tabBadges: [String: String] = [:]
     @Published var isJITModalOpen = false
     
     @Published var enableMultipleWindow = false
@@ -129,6 +130,16 @@ class DataManager {
 extension LCUITweakHelper: LCUITabSelection {
     public static var selectedTab: String {
         DataManager.shared.model.selectedTab
+    }
+
+    @discardableResult
+    public static func setBadge(_ text: String?, forTab tag: String) -> Bool {
+        let model = DataManager.shared.model
+        guard model.tabs.contains(where: { $0.id == tag }) else { return false }
+        if model.tabBadges[tag] != text {
+            model.tabBadges[tag] = text
+        }
+        return true
     }
 
     @discardableResult

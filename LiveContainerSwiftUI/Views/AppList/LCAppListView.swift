@@ -204,7 +204,7 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
                         self?.chooseIPA()
                     },
                     UIAction(title: "lc.appList.installFromUrl".loc, image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
-                        Task { await self?.startInstallFromUrl() }
+                        self?.startInstallFromUrl()
                     }
                 ])
                 left.append(UIBarButtonItem(systemItem: .add, menu: menu))

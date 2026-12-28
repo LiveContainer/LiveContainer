@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		8A05A0224D5B4C0E00000001 /* GitReleaseImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000011 /* GitReleaseImport.swift */; };
+		8A05A0224D5B4C0E00000002 /* GitReleaseClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000012 /* GitReleaseClient.swift */; };
+		8A05A0224D5B4C0E00000003 /* GitLabReleases.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000013 /* GitLabReleases.swift */; };
+		8A05A0224D5B4C0E00000004 /* GitReleasePresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000014 /* GitReleasePresentation.swift */; };
+		8A05A0224D5B4C0E00000005 /* GitReleaseSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000015 /* GitReleaseSources.swift */; };
+		8A05A0224D5B4C0E00000006 /* GitTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000016 /* GitTokenStore.swift */; };
+		8A05A0224D5B4C0E00000007 /* GitProviderAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000017 /* GitProviderAPI.swift */; };
+		8A05A0224D5B4C0E00000008 /* IPAIntegrity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A05A0224D5B4C0E00000018 /* IPAIntegrity.swift */; };
 		172310FF30DFA51400C49F2B /* LiveContainerShared.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1292BD62DCA3B660065E12D /* LiveContainerShared.framework */; };
 		1723110030DFA58100C49F2B /* LCSourceManagerAddOn.dylib in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 172310F230DFA03D00C49F2B /* LCSourceManagerAddOn.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		173545AF2E2C7913001B3B4C /* SideStoreSupport.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 173545A82E2C7913001B3B4C /* SideStoreSupport.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -143,6 +151,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		8A05A0224D5B4C0E00000011 /* GitReleaseImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/GitReleaseImport.swift; sourceTree = SOURCE_ROOT; };
+		8A05A0224D5B4C0E00000012 /* GitReleaseClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/GitReleaseClient.swift; sourceTree = SOURCE_ROOT; };
+		8A05A0224D5B4C0E00000013 /* GitLabReleases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/GitLabReleases.swift; sourceTree = SOURCE_ROOT; };
+		8A05A0224D5B4C0E00000014 /* GitReleasePresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/GitReleasePresentation.swift; sourceTree = SOURCE_ROOT; };
+		8A05A0224D5B4C0E00000015 /* GitReleaseSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/GitReleaseSources.swift; sourceTree = SOURCE_ROOT; };
+		8A05A0224D5B4C0E00000016 /* GitTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/GitTokenStore.swift; sourceTree = SOURCE_ROOT; };
+		8A05A0224D5B4C0E00000017 /* GitProviderAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/GitProviderAPI.swift; sourceTree = SOURCE_ROOT; };
+		8A05A0224D5B4C0E00000018 /* IPAIntegrity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveContainerSwiftUI/Utilities/IPAIntegrity.swift; sourceTree = SOURCE_ROOT; };
 		172310F230DFA03D00C49F2B /* LCSourceManagerAddOn.dylib */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.dylib"; includeInIndex = 0; path = LCSourceManagerAddOn.dylib; sourceTree = BUILT_PRODUCTS_DIR; };
 		172978E8302EAF07004A3E78 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		172CA8542D9D721700CF6989 /* dyld_bypass_validation.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = dyld_bypass_validation.m; sourceTree = "<group>"; };
@@ -937,6 +953,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8A05A0224D5B4C0E00000001 /* GitReleaseImport.swift in Sources */,
+				8A05A0224D5B4C0E00000002 /* GitReleaseClient.swift in Sources */,
+				8A05A0224D5B4C0E00000003 /* GitLabReleases.swift in Sources */,
+				8A05A0224D5B4C0E00000004 /* GitReleasePresentation.swift in Sources */,
+				8A05A0224D5B4C0E00000005 /* GitReleaseSources.swift in Sources */,
+				8A05A0224D5B4C0E00000006 /* GitTokenStore.swift in Sources */,
+				8A05A0224D5B4C0E00000007 /* GitProviderAPI.swift in Sources */,
+				8A05A0224D5B4C0E00000008 /* IPAIntegrity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

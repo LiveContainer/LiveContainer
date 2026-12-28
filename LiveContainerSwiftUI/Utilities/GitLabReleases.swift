@@ -1,0 +1,94 @@
+import Foundation
+
+extension GitReleaseImport {
+    struct GitLabProject: Decodable {
+        struct Namespace: Decodable { let name: String }
+        let id: Int
+        let name: String
+        let path_with_namespace: String
+        let visibility: String
+        let description: String?
+        let avatar_url: URL?
+        let namespace: Namespace?
+    }
+
+    private struct GitLabRelease: Decodable {
+        struct Assets: Decodable {
+            struct Link: Decodable {
+                let url: URL
+                let direct_asset_url: URL?
+            }
+            let links: [Link]
+        }
+        let tag_name: String
+        let released_at: String
+        let upcoming_release: Bool?
+        let assets: Assets
+    }
+
+    static func loadGitLabProject(_ repository: Repository, session: URLSession = GitProviderAPI.session) async throws -> GitLabProject {
+        guard repository.provider == .gitlab else { throw LookupError.invalidRepository }
+        let request = URLRequest(url: repository.gitLabProjectEndpoint, timeoutInterval: 15)
+        let (data, response) = try await GitProviderAPI.data(for: request, session: session, provider: .gitlab)
+        try checkResponse(response)
+        guard let project = try? JSONDecoder().decode(GitLabProject.self, from: data),
+              project.visibility == "public", project.id > 0,
+              project.path_with_namespace.lowercased() == repository.slug.lowercased() else {
+            throw LookupError.notFound
+        }
+        return project
+    }
+
+    static func decodeGitLab(_ data: Data, project: GitLabProject) throws -> Release {
+        guard project.visibility == "public", project.id > 0,
+              let release = try? JSONDecoder().decode(GitLabRelease.self, from: data),
+              release.upcoming_release != true else { throw LookupError.notFound }
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let published = clock.date(from: release.released_at) ?? ISO8601DateFormatter().date(from: release.released_at)
+        guard let published, published <= Date() else { throw LookupError.notFound }
+
+        var found = Set<String>()
+        let assets = release.assets.links.compactMap { link -> Asset? in
+            // Check the underlying link as well as the direct-release alias. Neither
+            // may take an IPA download to a different project or host.
+            let base = link.url
+            guard isGitLabAssetURL(base, project: project) else { return nil }
+            let url = link.direct_asset_url.flatMap {
+                isGitLabAssetURL($0, project: project) && $0.pathExtension.lowercased() == "ipa" ? $0 : nil
+            } ?? base
+            let filename = url.lastPathComponent
+            guard url.pathExtension.lowercased() == "ipa", found.insert(filename).inserted else { return nil }
+            return Asset(name: filename, state: "uploaded", browser_download_url: url)
+        }
+        guard !assets.isEmpty else { throw LookupError.noIPA }
+        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets, published_at: published)
+    }
+
+    private static func isGitLabAssetURL(_ url: URL, project: GitLabProject) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "https", parts.host == "gitlab.com",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.query == nil, parts.fragment == nil else { return false }
+
+        // Split before decoding so an encoded project slug stays a single API segment.
+        let segments = parts.percentEncodedPath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        let decoded = segments.compactMap { $0.removingPercentEncoding?.lowercased() }
+        guard decoded.count == segments.count,
+              decoded.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") && !$0.contains("%") }) else {
+            return false
+        }
+        let slug = project.path_with_namespace.lowercased()
+        if decoded.starts(with: ["api", "v4", "projects"]), decoded.count == 9 {
+            return (decoded[3] == String(project.id) || decoded[3] == slug)
+                && decoded[4...5].elementsEqual(["packages", "generic"])
+                && decoded[6...].allSatisfy { !$0.contains("/") }
+        }
+        let namespace = slug.split(separator: "/").map(String.init)
+        let rest = decoded.dropFirst(namespace.count)
+        return decoded.starts(with: namespace) && rest.count >= 3
+            && rest.first == "-" && ["releases", "uploads", "package_files"].contains(rest.dropFirst().first ?? "")
+            && rest.allSatisfy { !$0.contains("/") }
+    }
+
+}

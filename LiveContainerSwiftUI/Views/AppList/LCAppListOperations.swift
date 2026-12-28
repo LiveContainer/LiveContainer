@@ -21,8 +21,8 @@ extension LCAppListViewController {
         switch request {
         case .open(let url):
             handleURL(url: url)
-        case .install(let url):
-            Task { await installFromUrl(urlStr: url.absoluteString) }
+        case .install(let url, let gitRelease):
+            Task { await installFromUrl(urlStr: url.absoluteString, gitRelease: gitRelease) }
         }
     }
 
@@ -103,7 +103,7 @@ extension LCAppListViewController {
         extract(path, destination, progress)
     }
 
-    func installIpaFile(_ url:URL) async throws {
+    func installIpaFile(_ url: URL, gitSource: GitReleaseImport.Selection? = nil) async throws {
         let fm = FileManager()
 
         let progress = Progress.discreteProgress(totalUnitCount: 100)
@@ -115,44 +115,51 @@ extension LCAppListViewController {
         }
         let decompressProgress = Progress.discreteProgress(totalUnitCount: 100)
         progress.addChild(decompressProgress, withPendingUnitCount: 80)
-        let payloadPath = fm.temporaryDirectory.appendingPathComponent("Payload")
-        if fm.fileExists(atPath: payloadPath.path) {
-            try fm.removeItem(at: payloadPath)
+        let staging = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        let payloadPath = staging.appendingPathComponent("Payload", isDirectory: true)
+
+        guard await decompress(url.path, staging.path, decompressProgress) == 0 else {
+            throw "This IPA couldn’t be unpacked. It may be damaged or contain unsupported files.".loc
         }
 
-        // decompress
-        guard await decompress(url.path, fm.temporaryDirectory.path, decompressProgress) == 0 else {
-            throw "lc.appList.urlFileIsNotIpaError".loc
-        }
-
-        let payloadContents = try fm.contentsOfDirectory(atPath: payloadPath.path)
-        var appBundleName : String? = nil
-        for fileName in payloadContents {
-            if fileName.hasSuffix(".app") {
-                appBundleName = fileName
-                break
-            }
-        }
-        guard let appBundleName = appBundleName else {
+        guard let payloadContents = try? fm.contentsOfDirectory(at: payloadPath,
+                                                              includingPropertiesForKeys: [.isDirectoryKey],
+                                                              options: [.skipsHiddenFiles]) else {
             throw "lc.appList.bundleNotFondError".loc
         }
+        let applications = payloadContents.filter { candidate in
+            candidate.pathExtension == "app" &&
+                (try? candidate.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+        guard let appFolderPath = applications.first, applications.count == 1 else {
+            throw "The IPA must contain exactly one app in its Payload folder.".loc
+        }
 
-        let appFolderPath = payloadPath.appendingPathComponent(appBundleName)
-
-        guard let newAppInfo = LCAppInfo(bundlePath: appFolderPath.path) else {
+        let plist = appFolderPath.appendingPathComponent("Info.plist")
+        guard let info = NSDictionary(contentsOf: plist),
+              let bundleIdentifier = info["CFBundleIdentifier"] as? String,
+              bundleIdentifier.range(of: #"^[A-Za-z0-9][A-Za-z0-9.\-]{0,254}$"#, options: .regularExpression) != nil,
+              LCAppInfo(bundlePath: appFolderPath.path) != nil else {
             throw "lc.appList.infoPlistCannotReadError".loc
         }
 
-        var appRelativePath = "\(newAppInfo.bundleIdentifier()!.sanitizeNonACSII()).app"
+        if let gitSource, let expected = GitReleaseImport.expectedBundle(for: gitSource),
+           bundleIdentifier != expected {
+            throw "This IPA has a different bundle identifier from the app previously installed from this source.".loc
+        }
+
+        var appRelativePath = "\(bundleIdentifier).app"
         var outputFolder = LCPath.bundlePath.appendingPathComponent(appRelativePath)
         var appToReplace : LCAppModel? = nil
         // Folder exist! show alert for user to choose which bundle to replace
         var sameBundleIdApp = sharedModel.apps.filter { app in
-            return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
+            return app.appInfo.bundleIdentifier() == bundleIdentifier
         }
         if sameBundleIdApp.count == 0 {
             sameBundleIdApp = sharedModel.hiddenApps.filter { app in
-                return app.appInfo.bundleIdentifier()! == newAppInfo.bundleIdentifier()
+                return app.appInfo.bundleIdentifier() == bundleIdentifier
             }
 
             // we found a hidden app, we need to authenticate before proceeding
@@ -170,7 +177,7 @@ extension LCAppListViewController {
         }
 
         if fm.fileExists(atPath: outputFolder.path) || sameBundleIdApp.count > 0 {
-            appRelativePath = "\(newAppInfo.bundleIdentifier()!)_\(Int(CFAbsoluteTimeGetCurrent())).app"
+            appRelativePath = "\(bundleIdentifier)_\(Int(CFAbsoluteTimeGetCurrent())).app"
 
             let alert = UIAlertController(title: "lc.appList.installation".loc,
                                           message: "lc.appList.installReplaceTip".loc, preferredStyle: .alert)
@@ -181,7 +188,6 @@ extension LCAppListViewController {
                 return (path, .destructive, AppReplaceOption(nameOfFolderToInstall: path, appToReplace: app))
             }
             guard let installOptionChosen = await choose(alert, choices: options, cancel: "lc.appList.abortInstallation".loc) else {
-                try fm.removeItem(at: payloadPath)
                 return
             }
 
@@ -248,17 +254,46 @@ extension LCAppListViewController {
                 UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes").addObjects(from: urlSchemes)
             }
         }
+        if let gitSource, signSuccess, let bundleIdentifier = finalNewApp.bundleIdentifier() {
+            GitReleaseImport.record(gitSource, bundleIdentifier: bundleIdentifier,
+                                    installedVersion: finalNewApp.version())
+        }
     }
 
-    func startInstallFromUrl() async {
-        guard let installUrlStr = await askForURL(title: "lc.appList.installUrlInputTip".loc, placeholder: "https://"), installUrlStr.count > 0 else {
-            return
+    func startInstallFromUrl() {
+        let presenter = promptPresenter
+        guard !installing, sharedModel.multiLCStatus != 2,
+              presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { return }
+
+        let sheet = InstallFromURLSheetController { [weak self] choice in
+            guard let self, !self.installing, self.sharedModel.multiLCStatus != 2 else { return }
+            Task {
+                switch choice {
+                case .direct(let input):
+                    await self.installFromUrl(urlStr: input)
+                case .directGit(let direct, let addSource):
+                    guard addSource else {
+                        await self.installFromUrl(urlStr: direct.url.absoluteString)
+                        return
+                    }
+                    GitReleaseImport.saveSource(direct.repository)
+                    let release = try? await GitReleaseImport.load(direct.repository, tag: direct.tag)
+                    let matched = release.flatMap { direct.asset(in: $0) }
+                    let context = GitReleaseImport.InstallContext(direct: direct,
+                                                                 verifiedRelease: matched == nil ? nil : release,
+                                                                 verifiedAsset: matched)
+                    await self.installFromUrl(urlStr: direct.url.absoluteString, gitRelease: context)
+                case .manifest(let input):
+                    await self.installFromPlist(urlStr: input)
+                case .gitSource(let repository, let release, let asset, let addSource):
+                    if addSource { GitReleaseImport.saveSource(repository) }
+                    let context = GitReleaseImport.InstallContext(repository: repository, release: release,
+                                                                  asset: asset, trackSource: addSource)
+                    await self.installFromUrl(urlStr: asset.browser_download_url.absoluteString, gitRelease: context)
+                }
+            }
         }
-        if let url = URL(string:installUrlStr), url.scheme?.lowercased() == "itms-services" {
-            await installFromPlist(urlStr: installUrlStr)
-            return
-        }
-        await installFromUrl(urlStr: installUrlStr)
+        presenter.present(sheet, animated: true)
     }
 
     func installFromPlist(urlStr: String) async {
@@ -321,7 +356,7 @@ extension LCAppListViewController {
         }
     }
 
-    func installFromUrl(urlStr: String) async {
+    func installFromUrl(urlStr: String, gitRelease: GitReleaseImport.InstallContext? = nil) async {
         // ignore any install request if we are installing another app
         if installing {
             return
@@ -407,19 +442,39 @@ extension LCAppListViewController {
             return
         }
 
+        var expectedSHA256: String?
+        if let gitRelease {
+            switch gitRelease.integrity.requirement {
+            case .sha256(let hash):
+                expectedSHA256 = hash
+            case .invalid:
+                showError("The release returned an invalid checksum. The IPA was not installed.".loc)
+                return
+            case .missing:
+                let alert = UIAlertController(title: "No Checksum Available".loc,
+                                              message: "The release didn’t provide a checksum for this IPA. Install it only if you trust the publisher.".loc,
+                                              preferredStyle: .alert)
+                guard await choose(alert, choices: [("Install Without Checksum".loc, .default, true)]) == true else { return }
+            }
+        }
+
         do {
             let fileManager = FileManager.default
-            let destinationURL = fileManager.temporaryDirectory.appendingPathComponent(installUrl.lastPathComponent)
-            if fileManager.fileExists(atPath: destinationURL.path) {
-                try fileManager.removeItem(at: destinationURL)
-            }
+            let staging = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try fileManager.createDirectory(at: staging, withIntermediateDirectories: false)
+            defer { try? fileManager.removeItem(at: staging) }
+            let destinationURL = staging.appendingPathComponent("package.ipa")
 
             try await downloadHelper.download(url: installUrl, to: destinationURL)
-            if downloadHelper.cancelled {
-                return
+            guard !downloadHelper.cancelled else { return }
+            if let expectedSHA256 {
+                try await Task.detached(priority: .utility) {
+                    try GitReleaseImport.Integrity.verify(file: destinationURL, expectedSHA256: expectedSHA256)
+                }.value
             }
-            try await installIpaFile(destinationURL)
-            try fileManager.removeItem(at: destinationURL)
+            try await installIpaFile(destinationURL, gitSource: gitRelease?.selection)
+        } catch GitReleaseImport.Integrity.VerificationError.mismatch {
+            showError("This IPA didn’t match the release checksum. Nothing was installed.".loc)
         } catch {
             showError(error.localizedDescription)
         }

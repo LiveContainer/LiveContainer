@@ -3795,6 +3795,94 @@
         }
       }
     },
+    "lc.appList.github.chooseIPA" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose an IPA to Install"
+          }
+        }
+      }
+    },
+    "lc.appList.github.import" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add from GitHub"
+          }
+        }
+      }
+    },
+    "lc.appList.github.invalidRepository" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter an HTTPS URL for a public GitHub repository, such as https://github.com/owner/repo."
+          }
+        }
+      }
+    },
+    "lc.appList.github.noIPA" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The latest stable release has no downloadable IPA files."
+          }
+        }
+      }
+    },
+    "lc.appList.github.notFound" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub could not find a stable release. Check that the repository is public and has a published release."
+          }
+        }
+      }
+    },
+    "lc.appList.github.rateLimited" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub is limiting requests. Try again later."
+          }
+        }
+      }
+    },
+    "lc.appList.github.repository" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a Public GitHub Repository URL"
+          }
+        }
+      }
+    },
+    "lc.appList.github.unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load the GitHub release. Check your connection and try again."
+          }
+        }
+      }
+    },
     "lc.appList.installFromUrl" : {
       "extractionState" : "manual",
       "localizations" : {

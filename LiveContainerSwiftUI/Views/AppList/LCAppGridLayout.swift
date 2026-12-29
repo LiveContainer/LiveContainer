@@ -1,8 +1,9 @@
 import Foundation
 
 struct LCAppGridLayout {
-    static let horizontalInset: CGFloat = 16
-    static let captionAndSpacing: CGFloat = 36
+    // Give the app artwork more room without altering the images themselves.
+    static let horizontalInset: CGFloat = 10
+    static let captionAndSpacing: CGFloat = 48
     let columns: Int
     let iconSide: CGFloat
     var rowHeight: CGFloat { iconSide + Self.captionAndSpacing }
@@ -11,6 +12,6 @@ struct LCAppGridLayout {
         let available = max(1, width - 2 * Self.horizontalInset)
         self.columns = max(1, min(columns, Int(available / 48)))
         let cellWidth = available / CGFloat(self.columns)
-        iconSide = floor(min(isPad ? 76 : 66, cellWidth * 0.8))
+        iconSide = floor(min(isPad ? 84 : 76, cellWidth * 0.88))
     }
 }

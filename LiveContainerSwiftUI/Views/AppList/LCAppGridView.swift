@@ -7,6 +7,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     // A locked icon occupies a slot without exposing its model.
     private var groups: [[LCAppModel?]] = [[]]
     private var footer = ""
+    private var headingCount = ""
     private var columns = LCAppGridLayout.defaultColumns
     private var darkIcon = false
     private var canEditLayout: Bool { controller?.canEditLayout == true }
@@ -15,14 +16,14 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
 
     override init() {
         super.init()
-        // Keep the counter independent of the optional hidden section so it moves with the grid.
-        let counter = NSCollectionLayoutBoundarySupplementaryItem(
+        // Keep helper text independent of the optional hidden section so it stays below the grid.
+        let gridFooter = NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(56)),
             elementKind: UICollectionView.elementKindSectionFooter, alignment: .bottom)
         let inset = LCAppGridLayout.horizontalInset
-        counter.contentInsets = .init(top: 0, leading: inset, bottom: 0, trailing: inset)
+        gridFooter.contentInsets = .init(top: 0, leading: inset, bottom: 0, trailing: inset)
         let configuration = UICollectionViewCompositionalLayoutConfiguration()
-        configuration.boundarySupplementaryItems = [counter]
+        configuration.boundarySupplementaryItems = [gridFooter]
         collection.collectionViewLayout = UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
             self?.section(index, width: environment.container.effectiveContentSize.width)
         }, configuration: configuration)
@@ -37,7 +38,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         collection.dropDelegate = self
         collection.alwaysBounceVertical = true
         collection.keyboardDismissMode = .onDrag
-        collection.backgroundColor = .systemBackground
+        collection.backgroundColor = .clear
 
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdBackground))
         hold.delegate = self
@@ -48,7 +49,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     }
 
     func display(_ apps: [LCAppModel], hidden: [LCAppModel]?, skeletonCount: Int, footer: String,
-                 darkIcon: Bool, columns: Int, animateChanges: Bool) {
+                 headingCount: String, darkIcon: Bool, columns: Int, animateChanges: Bool) {
         var next: [[LCAppModel?]] = [apps]
         if let hidden {
             next.append(skeletonCount > 0 ? Array(repeating: nil, count: skeletonCount) : hidden)
@@ -58,6 +59,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         self.columns = columns
         self.darkIcon = darkIcon
         self.footer = footer
+        self.headingCount = headingCount
         collection.dragInteractionEnabled = canEditLayout
         guard animate else {
             groups = next
@@ -88,6 +90,10 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
             for case let label as LCAppGridLabel in collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
                 label.configure(footer, header: false)
             }
+            for case let label as LCAppGridLabel in collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader)
+                where label.sectionIndex == 0 {
+                label.configure("lc.appList.myApps".loc, header: true, detail: headingCount)
+            }
         }
     }
 
@@ -99,7 +105,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         let section = NSCollectionLayoutSection(group: row)
         let inset = LCAppGridLayout.horizontalInset
         section.contentInsets = .init(top: 4, leading: inset, bottom: 0, trailing: inset)
-        if index == 1 {
+        if index < 2 {
             section.boundarySupplementaryItems = [NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(48)),
                 elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)]
@@ -125,7 +131,12 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
                         at indexPath: IndexPath) -> UICollectionReusableView {
         let view = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! LCAppGridLabel
         if kind == UICollectionView.elementKindSectionHeader {
-            view.configure("lc.appList.hiddenApps".loc, header: true)
+            view.sectionIndex = indexPath.section
+            if indexPath.section == 0 {
+                view.configure("lc.appList.myApps".loc, header: true, detail: headingCount)
+            } else {
+                view.configure("lc.appList.hiddenApps".loc, header: true)
+            }
         } else {
             view.configure(footer, header: false)
             view.onTripleTap = { [weak self] in self?.controller?.unlockHiddenApps() }
@@ -272,19 +283,28 @@ extension LCAppModel {
 
 private final class LCAppGridLabel: UICollectionReusableView {
     private let label = UILabel()
+    private let detailLabel = UILabel()
     var onTripleTap: (() -> Void)?
+    var sectionIndex: Int?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         label.translatesAutoresizingMaskIntoConstraints = false
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
+        detailLabel.translatesAutoresizingMaskIntoConstraints = false
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.numberOfLines = 0
         addSubview(label)
+        addSubview(detailLabel)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             label.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
+            detailLabel.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+            detailLabel.trailingAnchor.constraint(equalTo: label.trailingAnchor),
+            detailLabel.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 2),
+            detailLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         ])
         let tap = UITapGestureRecognizer(target: self, action: #selector(tripleTap))
         tap.numberOfTapsRequired = 3
@@ -293,13 +313,18 @@ private final class LCAppGridLabel: UICollectionReusableView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(_ text: String, header: Bool) {
+    func configure(_ text: String, header: Bool, detail: String? = nil) {
         label.text = text
+        detailLabel.text = detail
+        detailLabel.isHidden = detail == nil
         label.font = header ? UIFontMetrics(forTextStyle: .title2).scaledFont(for: .boldSystemFont(ofSize: 22))
                             : .preferredFont(forTextStyle: .body)
         label.textAlignment = header ? .natural : .center
-        label.textColor = header ? .label : .secondaryLabel
+        label.textColor = header ? .white : LCTitaniumPalette.secondaryText
         label.accessibilityTraits = header ? .header : .staticText
+        detailLabel.font = .preferredFont(forTextStyle: .subheadline)
+        detailLabel.textAlignment = .natural
+        detailLabel.textColor = LCTitaniumPalette.secondaryText
         isUserInteractionEnabled = !header
     }
 

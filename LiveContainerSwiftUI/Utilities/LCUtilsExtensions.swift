@@ -208,6 +208,12 @@ extension LCUtils {
     }
     
     public static func askForJIT(withScript script: String? = nil, appName: String? = nil, classicMode: UInt = 0, onServerMessage: ((String) -> Void)? = nil) async -> Bool {
+        // if jailbroken
+        if (access("/usr/lib/systemhook.dylib", R_OK) == 0) {
+            LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
+            return true
+        }
+
         // if LiveContainer is installed by TrollStore
         let tsPath = "\(Bundle.main.bundlePath)/../_TrollStore"
         if (access((tsPath as NSString).utf8String, 0) == 0) {

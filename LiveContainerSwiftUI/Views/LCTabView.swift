@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import UIKit
 
 struct LCTabView: View {
     @State private var showHiddenAppsPage = false
@@ -34,6 +35,7 @@ struct LCTabView: View {
                     .tag(tab.id)
             }
         }
+        .onAppear(perform: configureTitaniumTabBar)
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){
@@ -107,6 +109,40 @@ struct LCTabView: View {
         .onOpenURL { url in
             dispatchURL(url: url)
         }
+    }
+
+    private func configureTitaniumTabBar() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithDefaultBackground()
+        appearance.backgroundEffect = UIBlurEffect(style: .systemChromeMaterialDark)
+        appearance.backgroundColor = LCTitaniumPalette.titanium.withAlphaComponent(0.82)
+        appearance.shadowColor = UIColor.white.withAlphaComponent(0.08)
+
+        var stacked = appearance.stackedLayoutAppearance
+        stacked.normal.iconColor = LCTitaniumPalette.secondaryText
+        stacked.normal.titleTextAttributes = [.foregroundColor: LCTitaniumPalette.secondaryText]
+        stacked.selected.iconColor = LCTitaniumPalette.highlight
+        stacked.selected.titleTextAttributes = [.foregroundColor: LCTitaniumPalette.highlight]
+        appearance.stackedLayoutAppearance = stacked
+
+        var inline = appearance.inlineLayoutAppearance
+        inline.normal.iconColor = LCTitaniumPalette.secondaryText
+        inline.normal.titleTextAttributes = [.foregroundColor: LCTitaniumPalette.secondaryText]
+        inline.selected.iconColor = LCTitaniumPalette.highlight
+        inline.selected.titleTextAttributes = [.foregroundColor: LCTitaniumPalette.highlight]
+        appearance.inlineLayoutAppearance = inline
+
+        var compactInline = appearance.compactInlineLayoutAppearance
+        compactInline.normal.iconColor = LCTitaniumPalette.secondaryText
+        compactInline.normal.titleTextAttributes = [.foregroundColor: LCTitaniumPalette.secondaryText]
+        compactInline.selected.iconColor = LCTitaniumPalette.highlight
+        compactInline.selected.titleTextAttributes = [.foregroundColor: LCTitaniumPalette.highlight]
+        appearance.compactInlineLayoutAppearance = compactInline
+
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
+        UITabBar.appearance().tintColor = LCTitaniumPalette.highlight
+        UITabBar.appearance().unselectedItemTintColor = LCTitaniumPalette.secondaryText
     }
     
     @ViewBuilder

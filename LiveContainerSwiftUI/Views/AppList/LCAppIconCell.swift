@@ -47,12 +47,14 @@ final class LCAppSkeletonCell: UICollectionViewCell {
 final class LCAppIconCell: UICollectionViewCell {
     private let icon = UIImageView()
     private let name = UILabel()
+    private let lastUsedLabel = UILabel()
     private let badges = UIStackView()
     private let signing = UIView()
     private let ring = CAShapeLayer()
     private let sector = CAShapeLayer()
     private var observation: AnyCancellable?
     private var status = ""
+    private var lastUsed = ""
     private var editingLayout = false
     private var lifted = false
 
@@ -70,6 +72,11 @@ final class LCAppIconCell: UICollectionViewCell {
         name.minimumScaleFactor = 0.85
         name.lineBreakMode = .byTruncatingTail
         contentView.addSubview(name)
+        lastUsedLabel.textAlignment = .center
+        lastUsedLabel.font = .systemFont(ofSize: 10, weight: .regular)
+        lastUsedLabel.textColor = LCTitaniumPalette.secondaryText
+        lastUsedLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(lastUsedLabel)
         contentView.addSubview(badges)
 
         signing.backgroundColor = UIColor.black.withAlphaComponent(0.55)
@@ -91,6 +98,8 @@ final class LCAppIconCell: UICollectionViewCell {
         lifted = false
         setEditingLayout(false)
         icon.image = nil
+        lastUsedLabel.text = nil
+        lastUsedLabel.isHidden = true
     }
 
     override func layoutSubviews() {
@@ -101,6 +110,7 @@ final class LCAppIconCell: UICollectionViewCell {
         icon.layer.cornerRadius = iconCornerRadius(side)
         name.font = .systemFont(ofSize: width < 68 ? 11 : 13, weight: .regular)
         name.frame = CGRect(x: 1, y: icon.frame.maxY + 5, width: width - 2, height: 18)
+        lastUsedLabel.frame = CGRect(x: 2, y: name.frame.maxY, width: width - 4, height: 14)
 
         let badgeSize = min(21, max(15, round(side * 0.33)))
         let count = CGFloat(badges.arrangedSubviews.count)
@@ -131,6 +141,16 @@ final class LCAppIconCell: UICollectionViewCell {
         icon.image = model.appInfo.iconIsDarkIcon(darkIcon) ?? UIImage(systemName: "app")
         name.text = model.displayName
         accessibilityLabel = model.displayName
+        let now = Date()
+        if let date = model.appInfo.lastLaunched, date.timeIntervalSince1970 > 0, date <= now {
+            lastUsed = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: now)
+            lastUsedLabel.text = lastUsed
+            lastUsedLabel.isHidden = false
+        } else {
+            lastUsed = ""
+            lastUsedLabel.text = nil
+            lastUsedLabel.isHidden = true
+        }
         badges.arrangedSubviews.forEach { $0.removeFromSuperview() }
         badges.distribution = .fillEqually
         var labels = [String]()
@@ -187,7 +207,8 @@ final class LCAppIconCell: UICollectionViewCell {
         CATransaction.setDisableActions(true)
         sector.strokeEnd = fraction
         CATransaction.commit()
-        accessibilityValue = active ? fraction.formatted(.percent.precision(.fractionLength(0))) : status
+        let details = [status, lastUsed].filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityValue = active ? fraction.formatted(.percent.precision(.fractionLength(0))) : details
     }
 
     override var isHighlighted: Bool {

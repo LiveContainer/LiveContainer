@@ -1,6 +1,26 @@
 import SwiftUI
 import UIKit
 
+private final class LCTitaniumGradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        guard let gradient = layer as? CAGradientLayer else { return }
+        gradient.colors = [
+            LCTitaniumPalette.graphite.cgColor,
+            LCTitaniumPalette.titanium.cgColor,
+            LCTitaniumPalette.metallic.cgColor
+        ]
+        gradient.locations = [0, 0.58, 1]
+        gradient.startPoint = CGPoint(x: 0.08, y: 0)
+        gradient.endPoint = CGPoint(x: 0.92, y: 1)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
 // The tab bar and the optional Apps sheet both host the same UIKit navigation stack.
 struct LCAppListView: UIViewControllerRepresentable {
     @EnvironmentObject private var sharedModel: SharedModel
@@ -25,7 +45,7 @@ extension LCAppGridLayout {
     static let defaultColumns = SharedModel.isPhone ? 4 : 6
 }
 
-final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISearchResultsUpdating {
+final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISearchResultsUpdating, UISearchControllerDelegate {
     let sharedModel: SharedModel
     let sceneDelegate: SceneDelegate
     let downloadHelper: DownloadHelper
@@ -72,16 +92,18 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "lc.appList.myApps".loc
-        navigationController?.navigationBar.prefersLargeTitles = true
-        navigationItem.largeTitleDisplayMode = .always
+        navigationController?.navigationBar.prefersLargeTitles = false
+        navigationItem.largeTitleDisplayMode = .never
         search.searchResultsUpdater = self
+        search.delegate = self
         search.obscuresBackgroundDuringPresentation = false
         definesPresentationContext = true
+        search.searchBar.placeholder = "lc.appList.myApps".loc
         if #available(iOS 16.0, *) {
             navigationItem.preferredSearchBarPlacement = .stacked
         }
         navigationItem.hidesSearchBarWhenScrolling = true
+        configureTitaniumAppearance()
 
         if !sharedModel.canEditAppGrid {
             NotificationCenter.default.addObserver(self, selector: #selector(refreshSharedLayout),
@@ -89,14 +111,37 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
         }
         grid.controller = self
         let collection = grid.collection
-        // Search animates the top inset while the keyboard resizes the host.
-        // Keep the grid's top edge fixed even if its height and position animate out of sync.
         collection.layer.anchorPoint = CGPoint(x: 0.5, y: 0)
         collection.frame = view.bounds
         collection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        let background = LCTitaniumGradientView()
+        background.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(background)
+        NSLayoutConstraint.activate([
+            background.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            background.topAnchor.constraint(equalTo: view.topAnchor),
+            background.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
         view.addSubview(collection)
         setContentScrollView(collection, for: .top)
         installProgress.isHidden = !installing
+    }
+
+    private func configureTitaniumAppearance() {
+        navigationController?.overrideUserInterfaceStyle = .dark
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        appearance.backgroundEffect = UIBlurEffect(style: .systemChromeMaterialDark)
+        appearance.backgroundColor = LCTitaniumPalette.titanium.withAlphaComponent(0.72)
+        appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+        appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        appearance.shadowColor = .clear
+        navigationController?.navigationBar.standardAppearance = appearance
+        navigationController?.navigationBar.scrollEdgeAppearance = appearance
+        navigationController?.navigationBar.compactAppearance = appearance
+        navigationController?.navigationBar.tintColor = LCTitaniumPalette.highlight
+        view.backgroundColor = LCTitaniumPalette.graphite
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -112,10 +157,6 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // Attach after the initial scroll position is set so search starts collapsed.
-        if navigationItem.searchController == nil {
-            navigationItem.searchController = search
-        }
         navigationController?.navigationBar.attachProgressView(installProgress)
         handleAppRequest()
     }
@@ -169,9 +210,7 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
         if showHidden && lastHiddenApps.isEmpty {
             footer.append("lc.appList.hideAppTip".loc)
         }
-        if count > 0 || !query.isEmpty {
-            footer.append("lc.appList.appCounter %lld".localizeWithFormat(count))
-        } else {
+        if count == 0 && query.isEmpty {
             footer.append((sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2" : "lc.appList.installTip").loc)
         }
         if sharedModel.multiLCStatus == 2 {
@@ -180,6 +219,7 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
         grid.display(visible, hidden: showHidden ? hidden : nil,
                      skeletonCount: showHidden && !unlocked ? lastHiddenApps.count : 0,
                      footer: footer.joined(separator: "\n\n"),
+                     headingCount: "lc.appList.appCounter %lld".localizeWithFormat(count),
                      darkIcon: darkIcon, columns: columns, animateChanges: animateChanges)
         updateToolbar()
     }
@@ -222,7 +262,10 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
             Task { await self?.promptForLink() }
         })
         link.accessibilityLabel = "lc.appList.openLink".loc
-        var right = [link]
+        let searchItem = UIBarButtonItem(systemItem: .search, primaryAction: UIAction { [weak self] _ in
+            self?.activateSearch()
+        })
+        var right = [link, searchItem]
         if sharedModel.canEditAppGrid {
             let edit = UIBarButtonItem(image: UIImage(systemName: "square.grid.2x2"), primaryAction: editLayoutAction())
             edit.accessibilityLabel = "lc.appList.editLayout".loc
@@ -230,6 +273,24 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
             right.insert(edit, at: 0)
         }
         navigationItem.rightBarButtonItems = right
+    }
+
+    private func activateSearch() {
+        guard !isEditing else { return }
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = false
+        search.isActive = true
+        DispatchQueue.main.async { [weak self] in
+            self?.search.searchBar.becomeFirstResponder()
+        }
+    }
+
+    func didDismissSearchController(_ searchController: UISearchController) {
+        navigationItem.searchController = nil
+        navigationItem.hidesSearchBarWhenScrolling = true
+        searchController.searchBar.text = nil
+        query = ""
+        refresh()
     }
 
     private func makeSideStoreItem() -> UIBarButtonItem {

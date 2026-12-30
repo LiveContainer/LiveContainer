@@ -92,9 +92,8 @@ final class LCAppListViewController: UIViewController, LCAppModelDelegate, UISea
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Core"
-        navigationController?.navigationBar.prefersLargeTitles = true
-        navigationItem.largeTitleDisplayMode = .always
+        navigationController?.navigationBar.prefersLargeTitles = false
+        navigationItem.largeTitleDisplayMode = .never
         search.searchResultsUpdater = self
         search.delegate = self
         search.obscuresBackgroundDuringPresentation = false

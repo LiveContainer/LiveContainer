@@ -76,6 +76,7 @@
           "NSHealthUpdateUsageDescription": "The guest app is requesting for this permission.",
           "NSHealthShareUsageDescription": "The guest app is requesting for this permission.",
           "NSLocationAlwaysAndWhenInUseUsageDescription": "The guest app is requesting for this permission."
+          "NSAlarmKitUsageDescription": "The guest app is requesting for this permission."
         }
       },
       "versions": [

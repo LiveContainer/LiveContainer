@@ -103,7 +103,9 @@ extension LCAppListViewController: UIDocumentPickerDelegate, UIAdaptivePresentat
         return UIMenu(title: "", children: menuChildren)
     }
 
-    private func openSettings(_ model: LCAppModel) {
+    func openSettings(_ model: LCAppModel) {
+        guard !isEditing, !model.isAppRunning, !model.isSigningInProgress,
+              navigationController?.topViewController === self else { return }
         let settings = LCAppSettingsView(model: model)
             .environmentObject(sharedModel)
             .environmentObject(sceneDelegate)

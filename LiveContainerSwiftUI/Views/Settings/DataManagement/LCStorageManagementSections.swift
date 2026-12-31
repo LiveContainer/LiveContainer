@@ -239,10 +239,9 @@ struct LCInstalledAppsSection: View {
                 if let breakdown, !breakdown.appItems.isEmpty {
                     Picker("lc.storage.sortBy".loc, selection: $sortOrder) {
                         Text("lc.storage.totalSize".loc).tag(LCStorageAppSortOrder.totalSize)
-                        Text("lc.appList.sort.alphabetical".loc).tag(LCStorageAppSortOrder.alphabetical)
-                        Text("lc.appList.sort.reverseAlphabetical".loc).tag(LCStorageAppSortOrder.reverseAlphabetical)
-                        Text("lc.appList.sort.installationDate".loc).tag(LCStorageAppSortOrder.installationDate)
-                        Text("lc.appList.sort.lastLaunched".loc).tag(LCStorageAppSortOrder.lastLaunched)
+                        ForEach([LCAppSortOrder.alphabetical, .reverseAlphabetical, .installationDate, .lastLaunched], id: \.self) { order in
+                            Text(order.title).tag(LCStorageAppSortOrder.app(order))
+                        }
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
@@ -279,9 +278,8 @@ struct LCInstalledAppsSection: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    if let date = sortOrder.displayDate(for: appItem) {
-                        let dateLabel = sortOrder == .installationDate ? "lc.appList.sort.installationDate" : "lc.appList.sort.lastLaunched"
-                        Text(dateLabel.loc + ": \(formatStorageDate(date))")
+                    if let date = sortOrder.displayDateOrder.date(for: appItem.appModel) {
+                        Text(sortOrder.displayDateOrder.title + ": \(formatStorageDate(date))")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

@@ -7,6 +7,7 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     // A locked icon occupies a slot without exposing its model.
     private var groups: [[LCAppModel?]] = [[]]
     private var footer = ""
+    private var layout = LCAppListLayout.grid
     private var columns = LCAppGridLayout.defaultColumns
     private var darkIcon = false
     private var canEditLayout: Bool { controller?.canEditLayout == true }
@@ -24,9 +25,10 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         let configuration = UICollectionViewCompositionalLayoutConfiguration()
         configuration.boundarySupplementaryItems = [counter]
         collection.collectionViewLayout = UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
-            self?.section(index, width: environment.container.effectiveContentSize.width)
+            self?.section(index, environment: environment)
         }, configuration: configuration)
         collection.register(LCAppIconCell.self, forCellWithReuseIdentifier: "icon")
+        collection.register(LCAppListCell.self, forCellWithReuseIdentifier: "row")
         collection.register(LCAppSkeletonCell.self, forCellWithReuseIdentifier: "skeleton")
         for kind in [UICollectionView.elementKindSectionHeader, UICollectionView.elementKindSectionFooter] {
             collection.register(LCAppGridLabel.self, forSupplementaryViewOfKind: kind, withReuseIdentifier: kind)
@@ -48,17 +50,18 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     }
 
     func display(_ apps: [LCAppModel], hidden: [LCAppModel]?, skeletonCount: Int, footer: String,
-                 darkIcon: Bool, columns: Int, animateChanges: Bool) {
+                 darkIcon: Bool, columns: Int, layout: LCAppListLayout, animateChanges: Bool) {
         var next: [[LCAppModel?]] = [apps]
         if let hidden {
             next.append(skeletonCount > 0 ? Array(repeating: nil, count: skeletonCount) : hidden)
         }
         let animate = animateChanges && collection.window != nil && !UIAccessibility.isReduceMotionEnabled
-            && self.columns == columns && self.darkIcon == darkIcon && groups != next
+            && self.layout == layout && self.columns == columns && self.darkIcon == darkIcon && groups != next
+        self.layout = layout
         self.columns = columns
         self.darkIcon = darkIcon
         self.footer = footer
-        collection.dragInteractionEnabled = canEditLayout
+        collection.dragInteractionEnabled = canReorder
         guard animate else {
             groups = next
             collection.collectionViewLayout.invalidateLayout()
@@ -91,11 +94,14 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         }
     }
 
-    private func section(_ index: Int, width: CGFloat) -> NSCollectionLayoutSection {
-        let layout = LCAppGridLayout(columns: columns, width: width, isPad: collection.traitCollection.userInterfaceIdiom == .pad)
-        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(layout.rowHeight))
+    private func section(_ index: Int, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+        let traits = environment.traitCollection
+        let grid = LCAppGridLayout(columns: columns, width: environment.container.effectiveContentSize.width,
+                                   isPad: traits.userInterfaceIdiom == .pad)
+        let height = layout == .list ? LCAppListCell.rowHeight(for: traits) : grid.rowHeight
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height))
         let item = NSCollectionLayoutItem(layoutSize: size)
-        let row = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitem: item, count: layout.columns)
+        let row = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitem: item, count: layout == .list ? 1 : grid.columns)
         let section = NSCollectionLayoutSection(group: row)
         let inset = LCAppGridLayout.horizontalInset
         section.contentInsets = .init(top: 4, leading: inset, bottom: 0, trailing: inset)
@@ -135,7 +141,23 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         guard let model = model(at: indexPath) else {
-            return collectionView.dequeueReusableCell(withReuseIdentifier: "skeleton", for: indexPath)
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "skeleton", for: indexPath) as! LCAppSkeletonCell
+            cell.layout = layout
+            return cell
+        }
+        if layout == .list {
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath) as! LCAppListCell
+            cell.configure(model, darkIcon: darkIcon)
+            cell.setEditingLayout(editingLayout)
+            cell.onLaunch = { [weak self, weak model] in
+                guard let self, let model, !self.editingLayout else { return }
+                self.controller?.launch(model)
+            }
+            cell.onOpenSettings = { [weak self, weak model] in
+                guard let model else { return }
+                self?.controller?.openSettings(model)
+            }
+            return cell
         }
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "icon", for: indexPath) as! LCAppIconCell
         cell.configure(model, darkIcon: darkIcon)
@@ -146,11 +168,11 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
         guard !editingLayout else { return }
-        if let model = model(at: indexPath) {
-            controller?.launch(model)
-        } else {
+        guard let model = model(at: indexPath) else {
             controller?.unlockHiddenApps()
+            return
         }
+        if layout == .grid { controller?.launch(model) }
     }
 
     func collectionView(_ collectionView: UICollectionView,
@@ -174,8 +196,13 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
 
     func setEditingLayout(_ value: Bool) {
         editingLayout = value
-        for case let cell as LCAppIconCell in collection.visibleCells {
-            cell.setEditingLayout(value)
+        if layout == .list {
+            collection.isEditing = value
+            collection.dragInteractionEnabled = canReorder
+        }
+        for cell in collection.visibleCells {
+            (cell as? LCAppIconCell)?.setEditingLayout(value)
+            (cell as? LCAppListCell)?.setEditingLayout(value)
         }
     }
 
@@ -190,10 +217,34 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         if editingLayout { controller?.setEditing(false, animated: true) }
     }
 
+    private var canReorder: Bool {
+        canEditLayout && (layout == .grid || editingLayout)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, canMoveItemAt indexPath: IndexPath) -> Bool {
+        guard canReorder, let app = model(at: indexPath) else { return false }
+        return !app.isAppRunning && !app.isSigningInProgress
+    }
+
+    func collectionView(_ collectionView: UICollectionView, targetIndexPathForMoveOfItemFromOriginalIndexPath original: IndexPath,
+                        atCurrentIndexPath current: IndexPath, toProposedIndexPath proposed: IndexPath) -> IndexPath {
+        proposed.section == original.section ? proposed : current
+    }
+
+    func collectionView(_ collectionView: UICollectionView, moveItemAt source: IndexPath, to destination: IndexPath) {
+        guard canReorder, source.section == destination.section, source != destination,
+              let app = model(at: source) else { return }
+        let section = source.section
+        groups[section].remove(at: source.item)
+        groups[section].insert(app, at: destination.item)
+        controller?.sharedModel.gridOrder(hidden: section == 1).save(groups[section].compactMap { $0?.gridIdentifier })
+    }
+
     // Keep the drag local. Neither hidden app metadata nor a launch URL goes on the pasteboard.
     func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession,
                         at indexPath: IndexPath) -> [UIDragItem] {
-        guard canEditLayout, let model = model(at: indexPath), !model.isAppRunning, !model.isSigningInProgress else { return [] }
+        guard self.collectionView(collectionView, canMoveItemAt: indexPath),
+              let model = model(at: indexPath) else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider())
         item.localObject = model
         session.localContext = self
@@ -248,11 +299,9 @@ final class LCAppGrid: NSObject, UICollectionViewDataSource, UICollectionViewDel
         let destination = IndexPath(item: target, section: section)
         if target != source.item {
             collectionView.performBatchUpdates {
-                groups[section].remove(at: source.item)
-                groups[section].insert(app, at: target)
+                self.collectionView(collectionView, moveItemAt: source, to: destination)
                 collectionView.moveItem(at: source, to: destination)
             }
-            controller?.sharedModel.gridOrder(hidden: section == 1).save(groups[section].compactMap { $0?.gridIdentifier })
         }
         coordinator.drop(item.dragItem, toItemAt: destination)
     }

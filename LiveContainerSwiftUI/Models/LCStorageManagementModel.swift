@@ -13,16 +13,12 @@ struct LCAppStorageItem: Identifiable {
     let containerDetails: [LCAppStorageContainerItem]
 }
 
-enum LCStorageAppSortOrder {
+enum LCStorageAppSortOrder: Hashable {
     case totalSize
-    case alphabetical
-    case reverseAlphabetical
-    case installationDate
-    case lastLaunched
+    case app(LCAppSortOrder)
 
-    func displayDate(for item: LCAppStorageItem) -> Date? {
-        let info = item.appModel.appInfo
-        return self == .installationDate ? info.installationDate : info.lastLaunched
+    var displayDateOrder: LCAppSortOrder {
+        self == .app(.installationDate) ? .installationDate : .lastLaunched
     }
 
     func precedes(_ lhs: LCAppStorageItem, _ rhs: LCAppStorageItem) -> Bool {
@@ -31,21 +27,10 @@ enum LCStorageAppSortOrder {
             if lhs.totalSize != rhs.totalSize {
                 return lhs.totalSize > rhs.totalSize
             }
-        case .installationDate, .lastLaunched:
-            let lhsDate = displayDate(for: lhs) ?? .distantPast
-            let rhsDate = displayDate(for: rhs) ?? .distantPast
-            if lhsDate != rhsDate {
-                return lhsDate > rhsDate
-            }
-        case .alphabetical, .reverseAlphabetical:
-            break
+            return LCAppSortOrder.alphabetical.precedes(lhs.appModel, rhs.appModel)
+        case .app(let order):
+            return order.precedes(lhs.appModel, rhs.appModel)
         }
-
-        let nameOrder = lhs.appModel.displayName.localizedCaseInsensitiveCompare(rhs.appModel.displayName)
-        if nameOrder == .orderedSame {
-            return (lhs.appModel.appInfo.bundlePath() ?? "") < (rhs.appModel.appInfo.bundlePath() ?? "")
-        }
-        return nameOrder == (self == .reverseAlphabetical ? .orderedDescending : .orderedAscending)
     }
 }
 

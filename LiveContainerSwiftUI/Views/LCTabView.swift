@@ -19,12 +19,15 @@ struct LCTabView: View {
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
+    @ObservedObject private var runningApps = RunningAppsMenu.shared
+    // A running app is opened by its tab, but the page behind it stays the one that was selected
+    @State private var tappedRunningApp: String?
     @StateObject private var addOnControllers = LCTabControllerStore()
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     var body: some View {
-        TabView(selection: $sharedModel.selectedTab) {
+        TabView(selection: tabSelection) {
             ForEach(sharedModel.visibleTabs) { tab in
                 tabContent(tab)
                     .tabItem {
@@ -33,7 +36,27 @@ struct LCTabView: View {
                     .badge(sharedModel.tabBadges[tab.id].map { Text(verbatim: $0) })
                     .tag(tab.id)
             }
+            if showsRunningAppsPage {
+                RunningAppsPage()
+                    .tabItem {
+                        Label("lc.appBanner.multitask".loc, systemImage: "square.stack")
+                    }
+                    .badge(runningApps.items.count)
+                    .tag(RunningAppsPage.tabID)
+            }
+            ForEach(showsRunningAppsPage ? [] : runningApps.items) { app in
+                Color.clear
+                    .tabItem {
+                        Label {
+                            Text(app.name)
+                        } icon: {
+                            if let icon = app.icon { Image(uiImage: icon) } else { Image(systemName: "app.fill") }
+                        }
+                    }
+                    .tag(app.id)
+            }
         }
+        .onChange(of: sharedModel.selectedTab) { _ in runningApps.isPageSelected = false }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){
@@ -109,6 +132,30 @@ struct LCTabView: View {
         }
     }
     
+    // A tab bar has room for five tabs. The system would put the others on a page of its own, which can't open apps
+    private var showsRunningAppsPage: Bool {
+        !runningApps.items.isEmpty && sharedModel.visibleTabs.count + runningApps.items.count > 5
+    }
+
+    private var tabSelection: Binding<String> {
+        Binding {
+            if runningApps.isPageSelected && showsRunningAppsPage { return RunningAppsPage.tabID }
+            return tappedRunningApp ?? sharedModel.selectedTab
+        } set: { id in
+            runningApps.isPageSelected = id == RunningAppsPage.tabID
+            guard !runningApps.isPageSelected else { return }
+            guard id.hasPrefix(RunningAppsMenu.Item.prefix) else {
+                sharedModel.selectedTab = id
+                return
+            }
+            tappedRunningApp = id
+            DispatchQueue.main.async {
+                tappedRunningApp = nil
+                if #available(iOS 16.0, *) { runningApps.open(id) }
+            }
+        }
+    }
+
     @ViewBuilder
     private func tabContent(_ tab: LCTab) -> some View {
         switch tab.id {
@@ -277,5 +324,29 @@ struct LCTabView: View {
             return
         }
         LCUtils.appGroupUserDefault.set(bookmark, forKey: "LCLaunchExtensionPrivateDocBookmark")
+    }
+}
+
+// The running apps, when there are too many of them for the tab bar
+struct RunningAppsPage: View {
+    static let tabID = "running-apps"
+    @ObservedObject private var runningApps = RunningAppsMenu.shared
+
+    var body: some View {
+        NavigationView {
+            List(runningApps.items) { app in
+                Button {
+                    if #available(iOS 16.0, *) { runningApps.open(app.id) }
+                } label: {
+                    Label {
+                        Text(app.name).foregroundColor(.primary)
+                    } icon: {
+                        if let icon = app.icon { Image(uiImage: icon) } else { Image(systemName: "app.fill") }
+                    }
+                }
+            }
+            .navigationTitle("lc.appBanner.multitask".loc)
+        }
+        .navigationViewStyle(.stack)
     }
 }

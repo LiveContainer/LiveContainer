@@ -391,7 +391,8 @@
         } else {
             [self updateWindowedFrameWithSettings:settings];
         }
-        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - self.navigationBar.frame.size.height/self.scaleRatio);
+        CGFloat windowBarHeight = self.windowBarOverlapsApp ? 0 : self.navigationBar.frame.size.height;
+        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - windowBarHeight/self.scaleRatio);
         
         if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
@@ -489,12 +490,19 @@
     [self.view.superview bringSubviewToFront:self.view];
 }
 
+// With the bar at the side, the window bar comes and goes together with it. It then lies over the app,
+// because making room for it would resize the app every time
+- (BOOL)windowBarOverlapsApp {
+    return self.isMaximized && MultitaskDockManager.shared.windowBarOverlapsApps;
+}
+
 - (void)updateVerticalConstraints {
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
         BOOL hideWindowBar = MultitaskDockManager.shared.hidesWindowBar && self.isMaximized;
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
+        CGFloat appInset = self.windowBarOverlapsApp ? 0 : navBarHeight;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
         
@@ -511,12 +519,12 @@
         if(bottomWindowBar) {
             self.activatedVerticalConstraints = @[
                 [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-                [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-navBarHeight],
+                [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-appInset],
                 [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
             ];
         } else {
             self.activatedVerticalConstraints = @[
-                [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:navBarHeight],
+                [self.appSceneVC.view.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:appInset],
                 [self.appSceneVC.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
                 [self.navigationBar.heightAnchor constraintEqualToConstant:navBarHeight]
             ];
@@ -531,7 +539,7 @@
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings {
     BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
     UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
-    if(self.navigationBar.hidden) {
+    if(self.navigationBar.hidden || self.windowBarOverlapsApp) {
         settings.peripheryInsets = safeAreaInsets;
         safeAreaInsets = UIEdgeInsetsZero;
     } else if(bottomWindowBar) {

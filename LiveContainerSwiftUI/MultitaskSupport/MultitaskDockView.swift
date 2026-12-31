@@ -178,6 +178,38 @@ private final class DockEdgeStripView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
+// The running apps as items of LiveContainer's own tab bar, on devices where that bar is at the side.
+// The dock would lie on top of it there. Kept apart from MultitaskDockManager for the same reason as above
+final class RunningAppsMenu: ObservableObject {
+    struct Item: Identifiable {
+        static let prefix = "running-app."
+        let id: String
+        let name: String
+        let icon: UIImage?
+    }
+
+    static let shared = RunningAppsMenu()
+    @Published var items: [Item] = []
+    // Whether the page that lists the running apps is selected
+    @Published var isPageSelected = false
+
+    @available(iOS 16.0, *)
+    func open(_ id: String) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        MultitaskDockManager.shared.hideSideBar()
+        _ = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: String(id.dropFirst(Item.prefix.count)))
+    }
+
+    static func tabIcon(_ image: UIImage) -> UIImage {
+        let size = CGSize(width: 28, height: 28)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            let rect = CGRect(origin: .zero, size: size)
+            UIBezierPath(roundedRect: rect, cornerRadius: 6.5).addClip()
+            image.draw(in: rect)
+        }.withRenderingMode(.alwaysOriginal)
+    }
+}
+
 // MARK: - MultitaskDockView Manager
 @available(iOS 16.0, *)
 @objc public class MultitaskDockManager: NSObject, ObservableObject {
@@ -194,7 +226,13 @@ private final class DockEdgeStripView: UIView {
     private var verticalPosition: CGFloat = 0.5
 
     // A maximized app gets the whole screen, without window bar and status bar, while the dock is out of the way
-    @objc public var hidesWindowBar: Bool { isDockHidden || isCollapsed }
+    @objc public var hidesWindowBar: Bool { isDockHidden || (isCollapsed && !usesSideBar) }
+    // Some iPhones have the system's bars at the side of the screen. LiveContainer's own tab bar shows the running
+    // apps there. An app that fills the screen covers that bar, so the dock then shows the same bar in the same place
+    @Published private(set) var usesSideBar = false
+    @objc public var windowBarOverlapsApps: Bool { usesSideBar }
+    // Whether there are more icons than space, so that they scroll
+    @Published private(set) var iconsOverflow = false
 
     // Whether a finger is moving the dock, which must then neither be laid out nor take taps
     private(set) var isDragging = false
@@ -217,6 +255,18 @@ private final class DockEdgeStripView: UIView {
         static let minCollapsedHeight: CGFloat = 60.0
         static let minCollapsedButtonSize: CGFloat = 44.0
         static let maxCollapsedButtonSize: CGFloat = 80.0
+
+        // MARK: - Side bar, with the measures of the system's own
+        static let sideBarMinInset: CGFloat = 60.0
+        static let sideBarWidth: CGFloat = 48.0
+        static let sideBarCenter: CGFloat = 48.0
+        static let sideBarItemHeight: CGFloat = 50.0
+        static let sideBarPadding: CGFloat = 6.0
+        static let sideBarWindowBarMargin: CGFloat = 52.0
+        // What the system keeps free for the clock and the signal, from the end of the bar they are at
+        static let sideBarClockPortrait: CGFloat = 174.0
+        static let sideBarClockLandscape: CGFloat = 82.0
+        static let sideBarMargin: CGFloat = 24.0
 
         // MARK: - Margins & Padding
         static let adaptiveWidthVerticalMargin: CGFloat = 20.0
@@ -261,6 +311,7 @@ private final class DockEdgeStripView: UIView {
     
     // Calculate adaptive dock width (auto-adjust when exceeding safe area)
     public var dockWidth: CGFloat {
+        if usesSideBar { return Constants.sideBarWidth }
         guard !apps.isEmpty else { return originalDockWidth }
         
         let totalVerticalMargin = Constants.adaptiveWidthVerticalMargin * 2
@@ -413,26 +464,99 @@ private final class DockEdgeStripView: UIView {
     private func updateDockFrame(animated: Bool = true) {
         guard let hostingController = hostingController, !isDragging else { return }
 
+        updateSideBarState()
         let currentDockWidth = self.dockWidth
         let dockHeight = calculateTargetDockHeight(forWidth: currentDockWidth)
-        let newFrame = CGRect(x: calculateTargetX(isDockHidden: isDockHidden, isOnRightSide: isOnRightSide, dockWidth: currentDockWidth),
+        let newFrame = CGRect(x: calculateTargetX(isDockHidden: isDockHidden || isReplacedByMenu, isOnRightSide: isOnRightSide, dockWidth: currentDockWidth),
                               y: calculateTargetY(dockHeight: dockHeight),
                               width: currentDockWidth, height: dockHeight)
         
         applyNewFrame(newFrame, for: hostingController, animated: animated)
         // Outside the screen it must not be found by VoiceOver either
-        hostingController.view.accessibilityElementsHidden = isDockHidden
+        hostingController.view.accessibilityElementsHidden = isDockHidden || isReplacedByMenu
         updateEdgeStrips()
     }
 
     // MARK: - Frame Calculation Helpers
+
+    private var isSystemBarOnRight: Bool {
+        keyWindow?.windowScene?.interfaceOrientation != .landscapeRight
+    }
 
     private var frontAppFillsScreen: Bool {
         let front = windowHostingView.subviews.last { !$0.isHidden }
         return (front?._viewDelegate() as? DecoratedAppSceneViewController)?.isMaximized ?? false
     }
 
+    private func updateSideBarState() {
+        // The inset goes away with the status bar, but the device stays the same
+        if !usesSideBar && max(safeAreaInsets.left, safeAreaInsets.right) >= Constants.sideBarMinInset
+            && UIDevice.current.userInterfaceIdiom == .phone && safeAreaInsets.left != safeAreaInsets.right {
+            usesSideBar = true
+        }
+        if usesSideBar { isOnRightSide = isSystemBarOnRight }
+        updateRunningAppsMenu()
+        let overflow = usesSideBar && sideBarContentHeight > sideBarRange.upperBound - sideBarRange.lowerBound
+        if iconsOverflow != overflow { iconsOverflow = overflow }
+    }
+
+    // Whether the running apps are in LiveContainer's own bar at the moment, so that the dock stays away
+    private var isReplacedByMenu: Bool { usesSideBar && !frontAppFillsScreen }
+
+    private func updateRunningAppsMenu() {
+        let menu = RunningAppsMenu.shared
+        let ids = usesSideBar ? apps.map { RunningAppsMenu.Item.prefix + $0.appUUID } : []
+        guard menu.items.map(\.id) != ids else { return }
+        let darkIcon = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
+        menu.items = zip(ids, apps).map { id, app in
+            RunningAppsMenu.Item(id: id, name: app.appName, icon: app.appInfo?.iconIsDarkIcon(darkIcon).map(RunningAppsMenu.tabIcon))
+        }
+    }
+
+    private var sideBarContentHeight: CGFloat {
+        CGFloat(DataManager.shared.model.visibleTabs.count + apps.count) * Constants.sideBarItemHeight + 2 * Constants.sideBarPadding
+    }
+
+    // Where the system's bars may be from top to bottom, clear of the clock and the signal. Those are at the same
+    // corner of the device in both landscape orientations. Also stays clear of the buttons in the window bar
+    private var sideBarRange: ClosedRange<CGFloat> {
+        var top = Constants.sideBarMargin, bottom = Constants.sideBarMargin
+        switch keyWindow!.windowScene?.interfaceOrientation {
+        case .landscapeLeft: bottom = Constants.sideBarClockLandscape
+        case .landscapeRight: top = Constants.sideBarClockLandscape
+        default: top = Constants.sideBarClockPortrait
+        }
+        if LCUtils.appGroupUserDefault.bool(forKey: "LCMultitaskBottomWindowBar") {
+            bottom = max(bottom, Constants.sideBarWindowBarMargin)
+        } else {
+            top = max(top, Constants.sideBarWindowBarMargin)
+        }
+        return top...max(top, keyWindow!.bounds.height - bottom)
+    }
+
+    // A tab in the bar over a full screen app: back to LiveContainer, on that page
+    func openTab(_ id: String) {
+        guard !isDragging else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        RunningAppsMenu.shared.isPageSelected = false
+        DataManager.shared.model.selectedTab = id
+        hideSideBar()
+        minimizeAllWindows()
+    }
+
+    // The bar has done its job once something in it was chosen
+    func hideSideBar() {
+        guard usesSideBar, !isDockHidden else { return }
+        isDockHidden = true
+        saveDockState()
+        notifyDockCollapseChanged()
+        showEdgeHandle()
+    }
+
     private func calculateTargetDockHeight(forWidth width: CGFloat) -> CGFloat {
+        if usesSideBar {
+            return min(sideBarRange.upperBound - sideBarRange.lowerBound, sideBarContentHeight)
+        }
         if isCollapsed {
             let collapsedHeight = collapsedDockHeight(for: width)
             return max(Constants.minCollapsedHeight, collapsedHeight)
@@ -445,6 +569,10 @@ private final class DockEdgeStripView: UIView {
     private func calculateTargetX(isDockHidden: Bool, isOnRightSide: Bool, dockWidth: CGFloat) -> CGFloat {
         let screenWidth = keyWindow!.bounds.width
         let orientation = keyWindow!.windowScene?.interfaceOrientation
+        if usesSideBar && !isDockHidden {
+            let margin = Constants.sideBarCenter - dockWidth / 2
+            return isOnRightSide ? screenWidth - margin - dockWidth : margin
+        }
         if isOnRightSide {
             if isDockHidden { return screenWidth }
             return screenWidth - dockWidth - (orientation == .landscapeLeft ? safeAreaInsets.right : 0)
@@ -456,6 +584,9 @@ private final class DockEdgeStripView: UIView {
 
     private func calculateTargetY(dockHeight: CGFloat) -> CGFloat {
         let screenHeight = keyWindow!.bounds.height
+        if usesSideBar {
+            return sideBarRange.upperBound - dockHeight
+        }
         let minY = self.safeAreaInsets.top + Constants.dockVerticalMargin
         let maxY = screenHeight - self.safeAreaInsets.bottom - dockHeight - Constants.dockVerticalMargin
         return max(minY, min(maxY, verticalPosition * screenHeight - dockHeight / 2))
@@ -487,6 +618,7 @@ private final class DockEdgeStripView: UIView {
         
         DispatchQueue.main.async {
             self.apps.removeAll { $0.appUUID == appUUID }
+            self.updateRunningAppsMenu()
             self.refreshStatusBar()
             
             if self.apps.isEmpty {
@@ -596,10 +728,13 @@ private final class DockEdgeStripView: UIView {
             dragStartFrame = dock.frame
         case .changed:
             let translation = gesture.translation(in: window)
-            dock.frame = dragStartFrame.offsetBy(dx: translation.x, dy: translation.y)
+            // The side bar has a fixed place, it can only be pushed out of the screen
+            dock.frame = usesSideBar
+                ? dragStartFrame.offsetBy(dx: isOnRightSide ? max(0, translation.x) : min(0, translation.x), dy: 0)
+                : dragStartFrame.offsetBy(dx: translation.x, dy: translation.y)
         case .ended:
             let velocity = gesture.velocity(in: window)
-            let toRight = dock.frame.midX > window.bounds.width / 2
+            let toRight = usesSideBar ? isOnRightSide : dock.frame.midX > window.bounds.width / 2
             var x = dock.frame.minX
             // A flick may only hide the dock at the side it was on, so a throw across the screen just moves it
             if toRight == isOnRightSide && abs(velocity.x) > abs(velocity.y) {
@@ -620,6 +755,8 @@ private final class DockEdgeStripView: UIView {
     @objc private func handleEdgePan(_ gesture: UIPanGestureRecognizer) {
         guard isDockHidden, let window = keyWindow, let dock = hostingController?.view else { return }
         let fromRight = gesture.view === rightEdgeStrip
+        // The side bar has one place, so from the other edge it can't follow the finger
+        let follows = !usesSideBar || fromRight == isOnRightSide
         let hiddenX = calculateTargetX(isDockHidden: true, isOnRightSide: fromRight, dockWidth: dock.frame.width)
         let shownX = calculateTargetX(isDockHidden: false, isOnRightSide: fromRight, dockWidth: dock.frame.width)
         let translation = gesture.translation(in: window).x
@@ -627,11 +764,12 @@ private final class DockEdgeStripView: UIView {
         case .began, .changed:
             if gesture.state == .began {
                 isDragging = true
-                isOnRightSide = fromRight
+                if follows { isOnRightSide = fromRight }
                 verticalPosition = gesture.location(in: window).y / window.bounds.height
                 edgeHandle.layer.removeAllAnimations()
                 edgeHandle.alpha = 0
             }
+            guard follows else { return }
             let x = hiddenX + translation
             dock.frame.origin = CGPoint(x: fromRight ? min(hiddenX, max(shownX, x)) : max(hiddenX, min(shownX, x)),
                                         y: calculateTargetY(dockHeight: dock.frame.height))
@@ -671,7 +809,7 @@ private final class DockEdgeStripView: UIView {
     // A full screen app gets the touches on it directly, so the edges need views of our own to be swiped
     private func updateEdgeStrips() {
         guard let window = keyWindow else { return }
-        let isActive = isVisible && isDockHidden
+        let isActive = isVisible && isDockHidden && !isReplacedByMenu
         let width = Constants.edgeStripWidth
         leftEdgeStrip.frame = CGRect(x: 0, y: 0, width: width, height: window.bounds.height)
         rightEdgeStrip.frame = CGRect(x: window.bounds.width - width, y: 0, width: width, height: window.bounds.height)
@@ -679,7 +817,7 @@ private final class DockEdgeStripView: UIView {
         rightEdgeStrip.isHidden = !isActive
         edgeHandle.isHidden = !isActive
         let size = CGSize(width: 5, height: 48)
-        let y = calculateTargetY(dockHeight: size.height)
+        let y = usesSideBar ? (sideBarRange.lowerBound + sideBarRange.upperBound - size.height) / 2 : calculateTargetY(dockHeight: size.height)
         edgeHandle.frame = CGRect(x: isOnRightSide ? window.bounds.width - size.width - 3 : 3, y: y, width: size.width, height: size.height)
     }
 
@@ -873,6 +1011,13 @@ private final class DockEdgeStripView: UIView {
 
 @available(iOS 16.0, *)
 extension MultitaskDockManager: UIGestureRecognizerDelegate {
+    // Up and down scrolls the icons when there are too many of them, sideways always moves the dock
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard iconsOverflow, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: pan.view)
+        return abs(velocity.x) > abs(velocity.y)
+    }
+
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         true
     }
@@ -891,6 +1036,14 @@ public struct MultitaskDockSwiftView: View {
     }
     
     public var body: some View {
+        if dockManager.usesSideBar {
+            SideBarDockView()
+        } else {
+            floatingDock
+        }
+    }
+
+    private var floatingDock: some View {
         GeometryReader { g in
             VStack(spacing: 8) {
                 if dockManager.isCollapsed {
@@ -944,6 +1097,70 @@ public struct MultitaskDockSwiftView: View {
     }
     
     public init() {}
+}
+
+// MARK: - Side Bar Dock View
+// The dock in the form of the system's side bar: the apps scroll if they must, the controls stay
+@available(iOS 16.0, *)
+struct SideBarDockView: View {
+    @EnvironmentObject var dockManager: MultitaskDockManager
+    @ObservedObject private var model = DataManager.shared.model
+    @ObservedObject private var runningApps = RunningAppsMenu.shared
+
+    private typealias Constants = MultitaskDockManager.Constants
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                ForEach(model.visibleTabs) { tab in
+                    item(tab.title) {
+                        Image(systemName: tab.systemImage).font(.system(size: 20, weight: .medium))
+                    } action: {
+                        dockManager.openTab(tab.id)
+                    }
+                }
+                ForEach(runningApps.items) { app in
+                    item(app.name) {
+                        if let icon = app.icon { Image(uiImage: icon) } else { Image(systemName: "app.fill").font(.system(size: 20)) }
+                    } action: {
+                        runningApps.open(app.id)
+                    }
+                }
+            }
+            .padding(.vertical, Constants.sideBarPadding)
+        }
+        .scrollDisabled(!dockManager.iconsOverflow)
+        .defaultScrollAnchor(.bottom, when: dockManager.iconsOverflow)
+        .frame(width: Constants.sideBarWidth)
+        .frame(maxHeight: .infinity)
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .opacity(0.8)
+        .ignoresSafeArea()
+    }
+
+    private func item<Icon: View>(_ name: String, @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) -> some View {
+        icon()
+            .foregroundStyle(.primary)
+            .frame(width: Constants.sideBarWidth, height: Constants.sideBarItemHeight)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !dockManager.isDragging else { return }
+                action()
+            }
+            .accessibilityElement()
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(.isButton)
+    }
+}
+
+private extension View {
+    // With more items than space, start at the running apps, which are last
+    @ViewBuilder
+    func defaultScrollAnchor(_ anchor: UnitPoint, when condition: Bool) -> some View {
+        if #available(iOS 17.0, *) { defaultScrollAnchor(condition ? anchor : nil) } else { self }
+    }
 }
 
 // MARK: - Collapsed Dock View

@@ -317,6 +317,7 @@ class AppInfoProvider {
     
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
+            self.glassDockStyleMayHaveChanged() // LiquidGlassDock.swift
             self.settingsChanged.toggle()
             if self.isVisible {
                 self.updateDockFrame()
@@ -448,6 +449,7 @@ class AppInfoProvider {
     
     @objc public func showDock() {
         guard isDockEnabled() else { return }
+        if LCGlassDockDefaults.isEnabled { showGlassDock(); return } // LiquidGlassDock.swift
         guard !isVisible, let hostingController = hostingController else { return }
         
         guard let keyWindow = self.keyWindow else { return }
@@ -492,6 +494,7 @@ class AppInfoProvider {
     }
     
     @objc public func hideDock() {
+        if hideGlassDockIfPresented() { return } // LiquidGlassDock.swift
         guard isVisible, let hostingController = hostingController else { return }
         
         DispatchQueue.main.async {

@@ -82,6 +82,16 @@ struct LCSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                Section {
+                    NavigationLink("GitHub Token") {
+                        GitTokenSettingsView()
+                    }
+                    NavigationLink("GitLab Token") {
+                        GitTokenSettingsView(provider: .gitlab)
+                    }
+                } header: {
+                    Text("Git Sources")
+                }
                 if sharedModel.multiLCStatus != 2 {
                     Section{
                         if !certificateDataFound {

@@ -121,6 +121,12 @@ final class AltStoreSourcesViewModel: ObservableObject {
         var source: AltStoreSource?
         var isLoading: Bool
         var error: String?
+        var gitRelease: GitReleaseImport.Release?
+        var gitPresentation: GitReleaseImport.Presentation?
+        var gitPresentationCheckedAt: Date?
+        var gitRepository: GitReleaseImport.Repository? {
+            try? GitReleaseImport.Repository(url.absoluteString)
+        }
         
         init(url: URL, isLoading: Bool = false, source: AltStoreSource? = nil, error: String? = nil) {
             self.url = url
@@ -131,6 +137,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
         
         var displayName: String {
+            if let gitRepository { return gitRepository.displayName(publishedName: gitPresentation?.repositoryName) }
             if let source {
                 return source.name
             }
@@ -141,6 +148,10 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
         
         var primaryIconURL: URL? {
+            if gitRepository != nil {
+                let singleAssetIcon = gitRelease.flatMap { $0.assets.count == 1 ? $0.assets.first?.iconURL : nil }
+                return singleAssetIcon ?? gitRelease?.iconURL ?? gitPresentation?.sourceIcon
+            }
             if let icon = source?.iconURL {
                 return icon
             }
@@ -153,10 +164,11 @@ final class AltStoreSourcesViewModel: ObservableObject {
     
     @Published private(set) var sources: [SourceItem] = []
     @Published var isRefreshingAll = false
-    private let defaultsKey = "LCAltStoreSourceURLs"
+    private let defaultsKey = GitReleaseImport.sourceURLsKey
 
     private let cacheDirectoryName = "AltStoreSourceCache"
     private var hasLoadedSources = false
+    private var lastGitRefresh: Date?
     
     func loadSourcesIfNeeded() {
         guard !hasLoadedSources else { return }
@@ -167,21 +179,30 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
     }
     
-    func addSource(from rawValue: String) async -> String? {
-        guard let normalizedURL = normalizeSourceURL(from: rawValue) else {
+    func addSource(from rawValue: String) -> String? {
+        guard let enteredURL = normalizeSourceURL(from: rawValue) else {
             return "lc.sources.error.invalidUrl".loc
         }
         
+        let normalizedURL = (try? GitReleaseImport.Repository(enteredURL.absoluteString))?.sourceURL
+            ?? enteredURL
         if sources.contains(where: { $0.url == normalizedURL }) {
             return "lc.sources.error.duplicate".loc
         }
         
-        sources.append(SourceItem(url: normalizedURL, isLoading: true))
+        sources.append(SourceItem(url: normalizedURL))
         persistSources()
-        await refreshSource(url: normalizedURL)
+        Task { await refreshSource(url: normalizedURL) }
         return nil
     }
     
+    func revealSavedGitSource(_ url: URL) {
+        guard hasLoadedSources, !sources.contains(where: { $0.url == url }),
+              (UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []).contains(url.absoluteString) else { return }
+        sources.append(SourceItem(url: url))
+        Task { await refreshSource(url: url) }
+    }
+
     func removeSource(_ item: SourceItem) {
         sources.removeAll { $0.id == item.id }
         persistSources()
@@ -193,22 +214,67 @@ final class AltStoreSourcesViewModel: ObservableObject {
     }
     
     func refreshAllSources() async {
-        guard !sources.isEmpty else {
+        guard !sources.isEmpty, !isRefreshingAll else {
             return
         }
         isRefreshingAll = true
-        for url in sources.map({ $0.url }) {
-            await refreshSource(url: url)
-        }
+        lastGitRefresh = Date()
+        let git = sources.filter { $0.gitRepository != nil }.map(\.url)
+        for url in sources.filter({ $0.gitRepository == nil }).map(\.url) { await refreshSource(url: url) }
+        await refreshGitBatch(git)
         isRefreshingAll = false
     }
     
+    func refreshGitSourcesIfDue() async {
+        guard hasLoadedSources, !isRefreshingAll,
+              lastGitRefresh.map({ Date().timeIntervalSince($0) >= 600 }) ?? true else { return }
+        let urls = sources.filter { $0.gitRepository != nil }.map(\.url)
+        guard !urls.isEmpty else { return }
+        lastGitRefresh = Date()
+        await refreshGitBatch(urls)
+    }
+
+    // Three at a time: preserve responsiveness without issuing an unbounded
+    // burst. Provider cooldown prevents the remaining queued requests on 429.
+    private func refreshGitBatch(_ urls: [URL]) async {
+        for start in stride(from: 0, to: urls.count, by: 3) {
+            await withTaskGroup(of: Void.self) { group in
+                for url in urls[start..<min(start + 3, urls.count)] {
+                    group.addTask { await self.refreshSource(url: url) }
+                }
+            }
+        }
+    }
+
     private func refreshSource(url: URL) async {
-        guard let index = sources.firstIndex(where: { $0.url == url }) else {
+        guard let index = sources.firstIndex(where: { $0.url == url }), !sources[index].isLoading else {
             return
         }
         sources[index].isLoading = true
         sources[index].error = nil
+        if let gitRepository = sources[index].gitRepository {
+            do {
+                let release = try await GitReleaseImport.load(gitRepository)
+                if let i = sources.firstIndex(where: { $0.url == url }) {
+                    sources[i].gitRelease = release
+                    let ttl: TimeInterval = sources[i].gitPresentation?.isComplete == true ? 3600 : 300
+                    if sources[i].gitPresentationCheckedAt.map({ Date().timeIntervalSince($0) >= ttl }) ?? true {
+                        let presentation = await GitReleaseImport.loadPresentation(gitRepository)
+                        if let current = sources.firstIndex(where: { $0.url == url }) {
+                            sources[current].gitPresentation = presentation.preservingMissingFields(from: sources[current].gitPresentation)
+                            sources[current].gitPresentationCheckedAt = Date()
+                        }
+                    }
+                    if let current = sources.firstIndex(where: { $0.url == url }) { sources[current].isLoading = false }
+                }
+            } catch {
+                if let i = sources.firstIndex(where: { $0.url == url }) {
+                    sources[i].error = GitReleaseImport.lookupMessage(error, provider: gitRepository.provider)
+                    sources[i].isLoading = false
+                }
+            }
+            return
+        }
         let previousData = cachedData(for: url)
         do {
             let (source, data) = try await AltStoreSourceLoader.load(from: url)
@@ -230,6 +296,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
     }
     
+
     private func loadStoredSources() {
         let defaults = UserDefaults.standard
         let stored = defaults.array(forKey: defaultsKey) as? [String] ?? []
@@ -507,6 +574,9 @@ struct LCSourcesView: View {
     @StateObject private var searchContext = SearchContext()
     @State private var expandedSources: Set<URL> = []
     @State private var isManagingSources = false
+    @State private var isAddingSource = false
+    @State private var installedGitApps: [GitReleaseImport.InstalledApp] = []
+    @AppStorage(GitReleaseImport.receiptsKey) private var gitReceipts = Data()
     @ObservedObject var handler: LCSourceURLHandler
 
     var body: some View {
@@ -528,6 +598,8 @@ struct LCSourcesView: View {
                         LazyVStack(spacing: 16) {
                             ForEach(viewModel.sources, id: \.id) { item in
                                 let apps = filteredApps(for: item)
+                                let receipts = GitReleaseImport.repositoryReceipts(from: gitReceipts,
+                                    repositories: [item.url.absoluteString, item.gitRelease?.repositoryURL].compactMap { $0 })
                                 AltStoreSourceSectionView(
                                     item: item,
                                     filteredApps: apps,
@@ -535,6 +607,10 @@ struct LCSourcesView: View {
                                     isExpanded: expandedSources.contains(item.id),
                                     onRefresh: { Task { await viewModel.refreshSource(item) } },
                                     onInstall: install(app:),
+                                    gitReceipts: receipts,
+                                    installedGitApps: installedGitApps,
+                                    onGitInstall: { asset in installGitAsset(asset, from: item) },
+                                    filteredGitAssets: gitAssets(for: item),
                                     onRemove: { sourcePendingRemoval = item },
                                     toggleExpanded: { toggleExpansion(for: item.id) }
                                 )
@@ -568,9 +644,13 @@ struct LCSourcesView: View {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("lc.sources.addSource".loc, systemImage: "plus") {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Manage Sources", systemImage: "ellipsis.circle") {
                         isManagingSources = true
+                    }
+                    .disabled(viewModel.sources.isEmpty)
+                    Button("lc.sources.addSource".loc, systemImage: "plus") {
+                        isAddingSource = true
                     }
                 }
             }
@@ -604,28 +684,28 @@ struct LCSourcesView: View {
                 Text("lc.sources.removeConfirmation.message %@".localizeWithFormat(""))
             }
         }
+        .sheet(isPresented: $isAddingSource) {
+            AddSourceSheet { value in viewModel.addSource(from: value) }
+        }
         .sheet(isPresented: $isManagingSources) {
-            if #available(iOS 16.0, *) {
-                ManageSourcesSheet(
-                    viewModel: viewModel,
-                    isPresented: $isManagingSources,
-                    onAdd: { rawValue in
-                        await handleAddSource(rawValue)
-                    }
-                )
-                .presentationDetents([.large])
-            } else {
-                ManageSourcesSheet(
-                    viewModel: viewModel,
-                    isPresented: $isManagingSources,
-                    onAdd: { rawValue in
-                        await handleAddSource(rawValue)
-                    }
-                )
-            }
+            ManageSourcesSheet(viewModel: viewModel, isPresented: $isManagingSources)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: GitReleaseImport.sourceAdded)) { notification in
+            if let url = notification.object as? URL { viewModel.revealSavedGitSource(url) }
         }
         .searchable(text: $searchContext.query, placement: .navigationBarDrawer(displayMode: .always))
+        .onReceive(NotificationCenter.default.publisher(for: GitReleaseImport.installedAppsResponse)) { notification in
+            if let data = notification.object as? Data,
+               let apps = try? JSONDecoder().decode([GitReleaseImport.InstalledApp].self, from: data) {
+                // The source cannot tell which copy is installed when two share a bundle ID.
+                installedGitApps = Dictionary(grouping: apps, by: \.id).values.compactMap { $0.count == 1 ? $0.first : nil }
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            }
+        }
         .onAppear(perform: activateIfSelected)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            activateIfSelected()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .LCUITabSelectionDidChange)) { _ in
             activateIfSelected()
         }
@@ -644,10 +724,18 @@ struct LCSourcesView: View {
     
     private var totalFilteredAppCount: Int {
         viewModel.sources.reduce(0) { partialResult, item in
-            partialResult + filteredApps(for: item).count
+            partialResult + filteredApps(for: item).count + gitAssets(for: item).count
         }
     }
     
+    private func gitAssets(for item: AltStoreSourcesViewModel.SourceItem) -> [GitReleaseImport.Asset] {
+        guard let release = item.gitRelease else { return [] }
+        let query = searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty || item.displayName.localizedCaseInsensitiveContains(query)
+            || item.gitRepository?.slug.localizedCaseInsensitiveContains(query) == true { return release.assets }
+        return release.assets.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
     private func filteredApps(for item: AltStoreSourcesViewModel.SourceItem) -> [AltStoreSourceApp] {
         guard let source = item.source else { return [] }
         let query = searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -673,10 +761,10 @@ struct LCSourcesView: View {
     }
     
     @MainActor
-    private func handleAddSource(_ rawValue: String) async -> Bool {
+    private func handleAddSource(_ rawValue: String) -> Bool {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let error = await viewModel.addSource(from: trimmed)
+        let error = viewModel.addSource(from: trimmed)
         if let error {
             errorMessage = error
             return false
@@ -699,6 +787,28 @@ struct LCSourcesView: View {
         }
     }
     
+    @MainActor
+    private func installGitAsset(_ asset: GitReleaseImport.Asset,
+                                    from item: AltStoreSourcesViewModel.SourceItem) {
+        guard let repository = item.gitRepository, let release = item.gitRelease else { return }
+        Task { @MainActor in
+            do {
+                let integrity = try await GitReleaseImport.resolveIntegrity(asset)
+                let context = GitReleaseImport.InstallContext(repository: repository, release: release,
+                    asset: asset, trackSource: true, verifiedIntegrity: integrity)
+                guard let encoded = try? JSONEncoder().encode(context) else { return }
+                let selectedApps = withAnimation { handler.tabs?.selectTab("apps") == true }
+                guard selectedApps else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    NotificationCenter.default.post(name: NSNotification.InstallAppNotification,
+                        object: ["url": asset.browser_download_url, GitReleaseImport.InstallContext.notificationKey: encoded])
+                }
+            } catch {
+                errorMessage = GitReleaseImport.lookupMessage(error, provider: repository.provider)
+            }
+        }
+    }
+
     private func toggleExpansion(for id: URL) {
         withAnimation(.easeInOut) {
             if expandedSources.contains(id) {
@@ -712,25 +822,72 @@ struct LCSourcesView: View {
     private func activateIfSelected() {
         guard handler.tabs?.selectedTab == "sources" else { return }
         viewModel.loadSourcesIfNeeded()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: GitReleaseImport.requestInstalledApps, object: nil)
+        }
+        Task { await viewModel.refreshGitSourcesIfDue() }
         guard let url = handler.pendingURL else { return }
         handler.pendingURL = nil
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         if let sourceURL = components?.queryItems?.first(where: { $0.name == "url" })?.value {
-            Task { await handleAddSource(sourceURL) }
+            _ = handleAddSource(sourceURL)
         }
+    }
+}
+
+private struct AddSourceSheet: View {
+    let onAdd: (String) -> String?
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var address = ""
+    @State private var error: String?
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    TextField("Source URL", text: $address)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .focused($focused)
+                        .onSubmit(add)
+                } footer: {
+                    Text(error ?? "Paste a GitHub, GitLab, or AltStore source URL.")
+                        .foregroundStyle(error == nil ? Color.secondary : Color.red)
+                }
+            }
+            .navigationTitle("lc.sources.addSource".loc)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("lc.common.cancel".loc) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add".loc, action: add)
+                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func add() {
+        let url = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        error = onAdd(url)
+        if error == nil { dismiss() }
     }
 }
 
 private struct ManageSourcesSheet: View {
     @ObservedObject var viewModel: AltStoreSourcesViewModel
     @Binding var isPresented: Bool
-    let onAdd: (String) async -> Bool
-    
-    @State private var manualSourceValue = ""
-    @State private var isAddingManual = false
     @State private var sourcePendingRemoval: AltStoreSourcesViewModel.SourceItem?
-    @FocusState private var isManualFieldFocused: Bool
-    
+
     var body: some View {
         NavigationView {
             List {
@@ -741,7 +898,13 @@ private struct ManageSourcesSheet: View {
                     } else {
                         ForEach(viewModel.sources, id: \.id) { item in
                             HStack(alignment: .top, spacing: 12) {
-                                SourceIconView(url: resolvedIconURL(for: item))
+                                Group {
+                                    if item.gitRepository != nil {
+                                        GitSourceIconView(url: resolvedIconURL(for: item), title: item.displayName)
+                                    } else {
+                                        SourceIconView(url: resolvedIconURL(for: item))
+                                    }
+                                }
                                     .frame(width: 36, height: 36)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 VStack(alignment: .leading, spacing: 4) {
@@ -766,36 +929,9 @@ private struct ManageSourcesSheet: View {
                     Text("lc.sources.manage.current".loc)
                 }
                 
-                Section {
-                    VStack(alignment: .leading, spacing: 12) {
-                        TextField("https://example.com/source.json", text: $manualSourceValue)
-                            .textContentType(.URL)
-                            .keyboardType(.URL)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                            .focused($isManualFieldFocused)
-                        
-                        Button {
-                            attemptManualAdd()
-                        } label: {
-                            if isAddingManual {
-                                ProgressView()
-                                    .frame(maxWidth: .infinity)
-                            } else {
-                                Text("lc.sources.addSource".loc)
-                                    .frame(maxWidth: .infinity)
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(manualSourceValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isAddingManual)
-                    }
-                    .padding(.vertical, 4)
-                } header: {
-                    Text("lc.sources.manage.manual".loc)
-                }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("lc.sources.addSource".loc)
+            .navigationTitle("Manage Sources".loc)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("lc.common.close".loc) {
@@ -837,19 +973,7 @@ private struct ManageSourcesSheet: View {
         return nil
     }
     
-    private func attemptManualAdd() {
-        let trimmed = manualSourceValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isAddingManual else { return }
-        isAddingManual = true
-        Task {
-            let success = await onAdd(trimmed)
-            if success {
-                manualSourceValue = ""
-                isManualFieldFocused = false
-            }
-            isAddingManual = false
-        }
-    }
+
 }
 
 private struct AltStoreSourceSectionView: View {
@@ -859,6 +983,10 @@ private struct AltStoreSourceSectionView: View {
     let isExpanded: Bool
     let onRefresh: () -> Void
     let onInstall: (AltStoreSourceApp) -> Void
+    let gitReceipts: [GitReleaseImport.Receipt]
+    let installedGitApps: [GitReleaseImport.InstalledApp]
+    let onGitInstall: (GitReleaseImport.Asset) -> Void
+    let filteredGitAssets: [GitReleaseImport.Asset]
     let onRemove: () -> Void
     let toggleExpanded: () -> Void
     
@@ -869,7 +997,13 @@ private struct AltStoreSourceSectionView: View {
                     HStack(spacing: 10) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .foregroundStyle(.secondary)
-                        SourceIconView(url: item.primaryIconURL)
+                        Group {
+                            if item.gitRepository != nil {
+                                GitSourceIconView(url: item.primaryIconURL, title: item.displayName, installedPNG: sourceInstalledArtwork)
+                            } else {
+                                SourceIconView(url: item.primaryIconURL)
+                            }
+                        }
                             .frame(width: 36, height: 36)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         Text(item.source?.name ?? item.displayName)
@@ -892,7 +1026,25 @@ private struct AltStoreSourceSectionView: View {
                 }
             }
             
-            if let subtitle = item.source?.subtitle, !subtitle.isEmpty {
+            if let release = item.gitRelease {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: item.gitPresentation?.summary ?? "\(item.gitRepository?.provider.name ?? "Git") · \(release.tag_name)")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                    if item.error == nil, release.assets.contains(where: { isUpdate(for: $0, release: release) }) {
+                        Label {
+                            Text("Update available", comment: "Status shown under a source with a newer release")
+                                .foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "arrow.down.circle")
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    }
+                }
+                .font(.footnote)
+            } else if let subtitle = item.source?.subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -918,6 +1070,23 @@ private struct AltStoreSourceSectionView: View {
                     RoundedRectangle(cornerRadius: 18)
                         .fill(Color(uiColor: UIColor.secondarySystemBackground))
                 )
+            } else if let release = item.gitRelease, isExpanded || isFiltering {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(filteredGitAssets.prefix(50), id: \.name) { asset in
+                        gitBanner(asset: asset, release: release)
+
+                    }
+                    if gitReceipts.contains(where: { $0.matchingAsset(in: release) == nil }) {
+                        Text("The previously installed IPA variant is not in this release.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if filteredGitAssets.isEmpty {
+                        Text("lc.sources.section.noApps".loc)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             } else if let source = item.source, isExpanded || isFiltering {
                 VStack(spacing: 12) {
                     ForEach(filteredApps[0..<min(50, filteredApps.count)]) { app in
@@ -943,12 +1112,61 @@ private struct AltStoreSourceSectionView: View {
             }
         }
     }
+
+    private func receipt(for asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> GitReleaseImport.Receipt? {
+        GitReleaseImport.receipt(for: asset, release: release, among: gitReceipts)
+    }
+
+    private func installed(for asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> GitReleaseImport.InstalledApp? {
+        guard let receipt = receipt(for: asset, release: release) else { return nil }
+        return installedGitApps.first { $0.id == receipt.bundleIdentifier }
+    }
+
+    private func isUpdate(for asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> Bool {
+        receipt(for: asset, release: release)?.isUpdate(release, asset: asset, installed: installed(for: asset, release: release)) == true
+    }
+
+    private var sourceInstalledArtwork: Data? {
+        guard let release = item.gitRelease, release.assets.count == 1, let asset = release.assets.first else { return nil }
+        return GitReleaseImport.verifiedInstalledArtwork(for: asset, release: release, receipts: gitReceipts, installed: installedGitApps)
+    }
+
+    private func gitBanner(asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> some View {
+        let presentation = item.gitPresentation
+        let installedApp = installed(for: asset, release: release)
+        let installed = installedApp?.version
+        let artwork = asset.iconURL ?? (release.assets.count == 1 ? (release.iconURL ?? presentation?.icon) : nil)
+        let installedArtwork = GitReleaseImport.verifiedInstalledArtwork(for: asset, release: release, receipts: gitReceipts, installed: installedGitApps)
+        let isUpdate = isUpdate(for: asset, release: release)
+        let metadata = installed.map { "Latest \(release.tag_name) • Installed \($0)" } ?? "Latest \(release.tag_name)"
+        let version = AltStoreSourceAppVersion(version: release.tag_name, buildVersion: nil,
+                                               releaseDate: release.published_at, localizedDescription: nil,
+                                               downloadURL: asset.browser_download_url, size: nil)
+        let app = AltStoreSourceApp(name: (asset.name as NSString).deletingPathExtension,
+                                    bundleIdentifier: "", developerName: presentation?.publisher,
+                                    subtitle: presentation?.publisher ?? item.gitRepository?.owner, description: presentation?.summary,
+                                    iconURL: artwork, tintColor: nil, screenshots: [],
+                                    versions: [version], latestVersion: version, isBeta: false)
+        let source = AltStoreSource(name: item.displayName, identifier: nil, subtitle: nil, description: nil,
+                                    iconURL: item.primaryIconURL, headerURL: nil, tintColor: nil,
+                                    website: item.url, apps: [app])
+        return LCSourceAppBanner(app: app, source: source, installAction: { _ in onGitInstall(asset) },
+                                 actionTitle: isUpdate ? "Update".loc : "lc.common.install".loc,
+                                 metadataOverride: metadata, showsDescription: true,
+                                 gitIconTitle: app.name, installedIconPNG: installedArtwork)
+            .disabled(item.isLoading)
+    }
 }
 
 private struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
     let installAction: (AltStoreSourceApp) -> Void
+    var actionTitle = "lc.common.install".loc
+    var metadataOverride: String?
+    var showsDescription = false
+    var gitIconTitle: String? = nil
+    var installedIconPNG: Data? = nil
     
     @AppStorage("dynamicColors") private var dynamicColors = true
     @Environment(\.colorScheme) var colorScheme
@@ -969,6 +1187,7 @@ private struct LCSourceAppBanner: View {
     }
     
     private var metadataText: String {
+        if let metadataOverride { return metadataOverride }
         guard let latest = app.latestVersion else {
             return app.bundleIdentifier
         }
@@ -991,7 +1210,13 @@ private struct LCSourceAppBanner: View {
     var body: some View {
         HStack {
             HStack(alignment: .center, spacing: 12) {
-                SourceIconView(url: app.iconURL)
+                Group {
+                    if let gitIconTitle {
+                        GitSourceIconView(url: app.iconURL, title: gitIconTitle, installedPNG: installedIconPNG)
+                    } else {
+                        SourceIconView(url: app.iconURL)
+                    }
+                }
                     .frame(width: 60, height: 60)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 6) {
@@ -1011,7 +1236,13 @@ private struct LCSourceAppBanner: View {
                         .font(.system(size: 12))
                         .foregroundColor(textColor)
                         .lineLimit(1)
-                    if !subtitleText.isEmpty {
+                    if showsDescription, let description = app.description, !description.isEmpty {
+                        Text(verbatim: description)
+                            .font(.caption2)
+                            .foregroundColor(textColor)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !subtitleText.isEmpty {
                         Text(subtitleText)
                             .font(.system(size: 11))
                             .foregroundColor(textColor)
@@ -1024,7 +1255,7 @@ private struct LCSourceAppBanner: View {
             Button {
                 installAction(app)
             } label: {
-                Text("lc.common.install".loc)
+                Text(actionTitle)
                     .bold()
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -1042,11 +1273,72 @@ private struct LCSourceAppBanner: View {
             .clipShape(Capsule())
         }
         .padding()
-        .frame(height: 88)
+        .frame(minHeight: 88)
+        .frame(height: showsDescription ? nil : 88)
         .background {
             RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
                 .fill(backgroundColor)
         }
+    }
+}
+
+// Git cards intentionally use a neutral native tile when no verified
+// artwork exists. Publisher avatars are only supplied to source rows.
+private struct GitSourceIconView: View {
+    let url: URL?
+    let title: String
+    var installedPNG: Data? = nil
+
+    var body: some View {
+        if let url {
+            AsyncImage(url: url) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFill()
+                } else {
+                    fallback
+                }
+            }
+        } else {
+            fallback
+        }
+    }
+
+    @ViewBuilder
+    private var fallback: some View {
+        if let storedImage {
+            storedImage.resizable().scaledToFill()
+        } else {
+            placeholder
+        }
+    }
+
+    private var storedImage: Image? {
+        guard let installedPNG else { return nil }
+        #if canImport(UIKit)
+        return UIImage(data: installedPNG).map { Image(uiImage: $0) }
+        #elseif canImport(AppKit)
+        return NSImage(data: installedPNG).map { Image(nsImage: $0) }
+        #else
+        return nil
+        #endif
+    }
+
+    private var placeholder: some View {
+        GeometryReader { proxy in
+            let size = min(proxy.size.width, proxy.size.height)
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.2)
+                    .fill(Color.secondary.opacity(0.12))
+                RoundedRectangle(cornerRadius: size * 0.2)
+                    .strokeBorder(.secondary.opacity(0.25), lineWidth: 1)
+                Text(verbatim: GitReleaseImport.iconInitials(title))
+                    .font(.system(size: size * 0.34, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

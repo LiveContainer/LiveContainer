@@ -272,24 +272,34 @@ extension LCAppListViewController {
                 case .direct(let input):
                     await self.installFromUrl(urlStr: input)
                 case .directGit(let direct, let addSource):
-                    guard addSource else {
-                        await self.installFromUrl(urlStr: direct.url.absoluteString)
-                        return
+                    do {
+                        let resolved = try await GitReleaseImport.resolveDirect(direct)
+                        let trackedRepository = direct.repository.flatMap {
+                            GitReleaseImport.isSaved($0) ? $0 : nil
+                        } ?? resolved.repository
+                        let track = addSource || GitReleaseImport.isSaved(trackedRepository)
+                        if track { GitReleaseImport.saveSource(trackedRepository) }
+                        let integrity = try await GitReleaseImport.resolveIntegrity(resolved.asset)
+                        let context = GitReleaseImport.InstallContext(repository: trackedRepository,
+                            release: resolved.release, asset: resolved.asset, trackSource: track, verifiedIntegrity: integrity)
+                        await self.installFromUrl(urlStr: resolved.asset.browser_download_url.absoluteString, gitRelease: context)
+                    } catch {
+                        self.showError(GitReleaseImport.lookupMessage(error, provider: direct.provider))
                     }
-                    GitReleaseImport.saveSource(direct.repository)
-                    let release = try? await GitReleaseImport.load(direct.repository, tag: direct.tag)
-                    let matched = release.flatMap { direct.asset(in: $0) }
-                    let context = GitReleaseImport.InstallContext(direct: direct,
-                                                                 verifiedRelease: matched == nil ? nil : release,
-                                                                 verifiedAsset: matched)
-                    await self.installFromUrl(urlStr: direct.url.absoluteString, gitRelease: context)
                 case .manifest(let input):
                     await self.installFromPlist(urlStr: input)
                 case .gitSource(let repository, let release, let asset, let addSource):
-                    if addSource { GitReleaseImport.saveSource(repository) }
-                    let context = GitReleaseImport.InstallContext(repository: repository, release: release,
-                                                                  asset: asset, trackSource: addSource)
-                    await self.installFromUrl(urlStr: asset.browser_download_url.absoluteString, gitRelease: context)
+                    do {
+                        let canonical = release.repositoryURL.flatMap { try? GitReleaseImport.Repository($0) } ?? repository
+                        let trackedRepository = GitReleaseImport.isSaved(repository) ? repository : canonical
+                        if addSource { GitReleaseImport.saveSource(trackedRepository) }
+                        let integrity = try await GitReleaseImport.resolveIntegrity(asset)
+                        let context = GitReleaseImport.InstallContext(repository: trackedRepository, release: release,
+                            asset: asset, trackSource: addSource, verifiedIntegrity: integrity)
+                        await self.installFromUrl(urlStr: asset.browser_download_url.absoluteString, gitRelease: context)
+                    } catch {
+                        self.showError(GitReleaseImport.lookupMessage(error, provider: repository.provider))
+                    }
                 }
             }
         }

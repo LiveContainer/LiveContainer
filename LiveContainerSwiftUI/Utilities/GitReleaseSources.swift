@@ -38,18 +38,11 @@ extension GitReleaseImport {
         let selection: Selection?
         let integrity: Integrity
 
-        init(direct: DirectAsset, verifiedRelease: Release?, verifiedAsset: Asset?) {
-            selection = Selection(repository: direct.repository.sourceURL.absoluteString,
-                                  asset: direct.filename, tag: verifiedRelease?.tag_name ?? "",
-                                  publishedAt: verifiedRelease?.published_at)
-            integrity = verifiedAsset?.integrity ?? Integrity(publishedDigest: nil)
-        }
-
-        init(repository: Repository, release: Release, asset: Asset, trackSource: Bool) {
+        init(repository: Repository, release: Release, asset: Asset, trackSource: Bool, verifiedIntegrity: Integrity? = nil) {
             selection = trackSource ? Selection(repository: repository.sourceURL.absoluteString,
                                                 asset: asset.name, tag: release.tag_name,
                                                 publishedAt: release.published_at) : nil
-            integrity = asset.integrity
+            integrity = verifiedIntegrity ?? asset.integrity
         }
     }
 
@@ -113,20 +106,35 @@ extension GitReleaseImport {
         (try? JSONDecoder().decode([String: Receipt].self, from: data)) ?? [:]
     }
 
+    static func repositoryReceipts(from data: Data, repositories: [String]) -> [Receipt] {
+        receipts(from: data).values.filter { repositories.contains($0.selection.repository) }
+    }
+
+    static func receipt(for asset: Asset, release: Release, among receipts: [Receipt]) -> Receipt? {
+        let matches = receipts.filter { $0.matchingAsset(in: release) == asset }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     static func record(_ selection: Selection, bundleIdentifier: String, installedVersion: String? = nil, defaults: UserDefaults = .standard) {
         var entries = receipts(from: defaults.data(forKey: receiptsKey) ?? Data())
-        entries[selection.repository] = Receipt(selection: selection, bundleIdentifier: bundleIdentifier, installedVersion: installedVersion)
+        // Legacy entries used just the repository URL. Remove the previous
+        // receipt for this exact app, not those of other apps from this repo.
+        entries = entries.filter {
+            $0.value.selection.repository != selection.repository || $0.value.bundleIdentifier != bundleIdentifier
+        }
+        let key = selection.repository + "|" + bundleIdentifier
+        entries[key] = Receipt(selection: selection, bundleIdentifier: bundleIdentifier, installedVersion: installedVersion)
         if let encoded = try? JSONEncoder().encode(entries) {
             defaults.set(encoded, forKey: receiptsKey)
         }
     }
 
     static func expectedBundle(for selection: Selection, defaults: UserDefaults = .standard) -> String? {
-        let entries = receipts(from: defaults.data(forKey: receiptsKey) ?? Data())
-        guard let prior = entries[selection.repository],
-              prior.matchesVariant(filename: selection.asset, tag: selection.tag) else { return nil }
-        return prior.bundleIdentifier
+        let entries = repositoryReceipts(from: defaults.data(forKey: receiptsKey) ?? Data(), repositories: [selection.repository])
+        let matches = entries.filter { $0.matchesVariant(filename: selection.asset, tag: selection.tag) }
+        return matches.count == 1 ? matches.first?.bundleIdentifier : nil
     }
+
 }
 
 

@@ -123,6 +123,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
         var error: String?
         var gitRelease: GitReleaseImport.Release?
         var gitPresentation: GitReleaseImport.Presentation?
+        var gitPresentationCheckedAt: Date?
         var gitRepository: GitReleaseImport.Repository? {
             try? GitReleaseImport.Repository(url.absoluteString)
         }
@@ -215,9 +216,9 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
         isRefreshingAll = true
         lastGitRefresh = Date()
-        for url in sources.map({ $0.url }) {
-            await refreshSource(url: url)
-        }
+        let git = sources.filter { $0.gitRepository != nil }.map(\.url)
+        for url in sources.filter({ $0.gitRepository == nil }).map(\.url) { await refreshSource(url: url) }
+        await refreshGitBatch(git)
         isRefreshingAll = false
     }
     
@@ -227,7 +228,19 @@ final class AltStoreSourcesViewModel: ObservableObject {
         let urls = sources.filter { $0.gitRepository != nil }.map(\.url)
         guard !urls.isEmpty else { return }
         lastGitRefresh = Date()
-        for url in urls { await refreshSource(url: url) }
+        await refreshGitBatch(urls)
+    }
+
+    // Three at a time: preserve responsiveness without issuing an unbounded
+    // burst. Provider cooldown prevents the remaining queued requests on 429.
+    private func refreshGitBatch(_ urls: [URL]) async {
+        for start in stride(from: 0, to: urls.count, by: 3) {
+            await withTaskGroup(of: Void.self) { group in
+                for url in urls[start..<min(start + 3, urls.count)] {
+                    group.addTask { await self.refreshSource(url: url) }
+                }
+            }
+        }
     }
 
     private func refreshSource(url: URL) async {
@@ -241,13 +254,15 @@ final class AltStoreSourcesViewModel: ObservableObject {
                 let release = try await GitReleaseImport.load(gitRepository)
                 if let i = sources.firstIndex(where: { $0.url == url }) {
                     sources[i].gitRelease = release
-                    sources[i].isLoading = false
-                    if sources[i].gitPresentation == nil {
+                    let ttl: TimeInterval = sources[i].gitPresentation?.isComplete == true ? 3600 : 300
+                    if sources[i].gitPresentationCheckedAt.map({ Date().timeIntervalSince($0) >= ttl }) ?? true {
                         let presentation = await GitReleaseImport.loadPresentation(gitRepository)
                         if let current = sources.firstIndex(where: { $0.url == url }) {
-                            sources[current].gitPresentation = presentation
+                            sources[current].gitPresentation = presentation.preservingMissingFields(from: sources[current].gitPresentation)
+                            sources[current].gitPresentationCheckedAt = Date()
                         }
                     }
+                    if let current = sources.firstIndex(where: { $0.url == url }) { sources[current].isLoading = false }
                 }
             } catch {
                 if let i = sources.firstIndex(where: { $0.url == url }) {
@@ -587,7 +602,8 @@ struct LCSourcesView: View {
                         LazyVStack(spacing: 16) {
                             ForEach(viewModel.sources, id: \.id) { item in
                                 let apps = filteredApps(for: item)
-                                let receipt = GitReleaseImport.receipts(from: gitReceipts)[item.url.absoluteString]
+                                let receipts = GitReleaseImport.repositoryReceipts(from: gitReceipts,
+                                    repositories: [item.url.absoluteString, item.gitRelease?.repositoryURL].compactMap { $0 })
                                 AltStoreSourceSectionView(
                                     item: item,
                                     filteredApps: apps,
@@ -595,8 +611,8 @@ struct LCSourcesView: View {
                                     isExpanded: expandedSources.contains(item.id),
                                     onRefresh: { Task { await viewModel.refreshSource(item) } },
                                     onInstall: install(app:),
-                                    gitReceipt: receipt,
-                                    installedGitApp: installedGitApps.first { $0.id == receipt?.bundleIdentifier },
+                                    gitReceipts: receipts,
+                                    installedGitApps: installedGitApps,
                                     onGitLink: { asset in
                                         guard let repository = item.gitRepository else { return }
                                         gitLink = GitLink(repository: repository, asset: asset)
@@ -811,16 +827,21 @@ struct LCSourcesView: View {
     private func installGitAsset(_ asset: GitReleaseImport.Asset,
                                     from item: AltStoreSourcesViewModel.SourceItem) {
         guard let repository = item.gitRepository, let release = item.gitRelease else { return }
-        let context = GitReleaseImport.InstallContext(repository: repository, release: release,
-                                                      asset: asset, trackSource: true)
-        guard let encoded = try? JSONEncoder().encode(context) else { return }
-        let selectedApps = withAnimation {
-            handler.tabs?.selectTab("apps") == true
-        }
-        guard selectedApps else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            NotificationCenter.default.post(name: NSNotification.InstallAppNotification,
-                                            object: ["url": asset.browser_download_url, GitReleaseImport.InstallContext.notificationKey: encoded])
+        Task { @MainActor in
+            do {
+                let integrity = try await GitReleaseImport.resolveIntegrity(asset)
+                let context = GitReleaseImport.InstallContext(repository: repository, release: release,
+                    asset: asset, trackSource: true, verifiedIntegrity: integrity)
+                guard let encoded = try? JSONEncoder().encode(context) else { return }
+                let selectedApps = withAnimation { handler.tabs?.selectTab("apps") == true }
+                guard selectedApps else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    NotificationCenter.default.post(name: NSNotification.InstallAppNotification,
+                        object: ["url": asset.browser_download_url, GitReleaseImport.InstallContext.notificationKey: encoded])
+                }
+            } catch {
+                errorMessage = GitReleaseImport.lookupMessage(error, provider: repository.provider)
+            }
         }
     }
 
@@ -992,8 +1013,8 @@ private struct AltStoreSourceSectionView: View {
     let isExpanded: Bool
     let onRefresh: () -> Void
     let onInstall: (AltStoreSourceApp) -> Void
-    let gitReceipt: GitReleaseImport.Receipt?
-    let installedGitApp: GitReleaseImport.InstalledApp?
+    let gitReceipts: [GitReleaseImport.Receipt]
+    let installedGitApps: [GitReleaseImport.InstalledApp]
     let onGitLink: (GitReleaseImport.Asset) -> Void
     let canLinkGitApp: Bool
     let onGitInstall: (GitReleaseImport.Asset) -> Void
@@ -1036,7 +1057,7 @@ private struct AltStoreSourceSectionView: View {
                     Text(verbatim: item.gitPresentation?.summary ?? "\(item.gitRepository?.provider.name ?? "Git") · \(release.tag_name)")
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
-                    if item.error == nil, release.assets.contains(where: { gitReceipt?.isUpdate(release, asset: $0, installed: installedGitApp) == true }) {
+                    if item.error == nil, release.assets.contains(where: { isUpdate(for: $0, release: release) }) {
                         Label {
                             Text("Update available", comment: "Status shown under a source with a newer release")
                                 .foregroundStyle(.primary)
@@ -1079,12 +1100,12 @@ private struct AltStoreSourceSectionView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(filteredGitAssets.prefix(50), id: \.name) { asset in
                         gitBanner(asset: asset, release: release)
-                        if installedGitApp == nil, canLinkGitApp {
+                        if installed(for: asset, release: release) == nil, canLinkGitApp {
                             Button("Link Installed App") { onGitLink(asset) }
                                 .font(.footnote)
                         }
                     }
-                    if let receipt = gitReceipt, receipt.matchingAsset(in: release) == nil {
+                    if gitReceipts.contains(where: { $0.matchingAsset(in: release) == nil }) {
                         Text("The previous IPA filename isn’t in this release. Choose a variant to continue tracking.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1121,10 +1142,23 @@ private struct AltStoreSourceSectionView: View {
         }
     }
 
+    private func receipt(for asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> GitReleaseImport.Receipt? {
+        GitReleaseImport.receipt(for: asset, release: release, among: gitReceipts)
+    }
+
+    private func installed(for asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> GitReleaseImport.InstalledApp? {
+        guard let receipt = receipt(for: asset, release: release) else { return nil }
+        return installedGitApps.first { $0.id == receipt.bundleIdentifier }
+    }
+
+    private func isUpdate(for asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> Bool {
+        receipt(for: asset, release: release)?.isUpdate(release, asset: asset, installed: installed(for: asset, release: release)) == true
+    }
+
     private func gitBanner(asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> some View {
         let presentation = item.gitPresentation
-        let installed = gitReceipt?.matchingAsset(in: release) == asset ? installedGitApp?.version : nil
-        let isUpdate = gitReceipt?.isUpdate(release, asset: asset, installed: installedGitApp) == true
+        let installed = installed(for: asset, release: release)?.version
+        let isUpdate = isUpdate(for: asset, release: release)
         let metadata = installed.map { "Latest \(release.tag_name) • Installed \($0)" } ?? "Latest \(release.tag_name)"
         let version = AltStoreSourceAppVersion(version: release.tag_name, buildVersion: nil,
                                                releaseDate: release.published_at, localizedDescription: nil,

@@ -20,12 +20,12 @@ struct GitReleaseImportTests {
             }
         }
         let directOld = Lookup.DirectAsset("https://github.com/Droid-Deck/DroidDeck-iOS/releases/download/v0.3.21/DroidDeck.ipa")
-        precondition(directOld?.repository.slug == "Droid-Deck/DroidDeck-iOS" && directOld?.tag == "v0.3.21")
+        precondition(directOld?.repository?.slug == "Droid-Deck/DroidDeck-iOS" && directOld?.tag == "v0.3.21")
         let labDirect = Lookup.DirectAsset("https://gitlab.com/team/mobile/test/-/releases/v1.2/downloads/ios/Test.ipa")
-        precondition(labDirect?.repository.slug == "team/mobile/test" && labDirect?.tag == "v1.2")
-        precondition(Lookup.DirectAsset("https://gitlab.com/team/test/-/uploads/hash/Test.ipa")?.repository.slug == "team/test")
+        precondition(labDirect?.repository?.slug == "team/mobile/test" && labDirect?.tag == "v1.2")
+        precondition(Lookup.DirectAsset("https://gitlab.com/team/test/-/uploads/hash/Test.ipa")?.repository?.slug == "team/test")
         let labLatest = Lookup.DirectAsset("https://gitlab.com/team/mobile/test/-/releases/permalink/latest/downloads/Test.ipa")
-        precondition(labLatest?.repository.slug == "team/mobile/test" && labLatest?.tag == nil)
+        precondition(labLatest?.repository?.slug == "team/mobile/test" && labLatest?.tag == nil)
         precondition(Lookup.DirectAsset("https://github.com/team/test/releases/latest/download/Test.ipa") != nil)
         for url in ["https://github.com.example/team/test/releases/download/v1/Test.ipa",
                     "https://github.com/team/test/raw/main/Test.ipa",
@@ -38,7 +38,7 @@ struct GitReleaseImportTests {
             browser_download_url: URL(string: "https://github.com/Droid-Deck/DroidDeck-iOS/releases/download/v0.3.24/DroidDeck.ipa")!)
         let latest = Lookup.Release(tag_name: "v0.3.24", draft: false, prerelease: false, assets: [latestAsset], published_at: Date())
         precondition(directOld?.asset(in: latest) == nil, "An old link must not get the latest checksum or tag")
-        let stale = Lookup.Receipt(selection: .init(repository: directOld!.repository.sourceURL.absoluteString,
+        let stale = Lookup.Receipt(selection: .init(repository: directOld!.repository!.sourceURL.absoluteString,
                            asset: latestAsset.name, tag: latest.tag_name, publishedAt: latest.published_at),
                            bundleIdentifier: "test.droiddeck", installedVersion: "0.3.24")
         func installed(_ version: String, id: String = "test.droiddeck") -> Lookup.InstalledApp {
@@ -226,13 +226,13 @@ struct GitReleaseImportTests {
         ])
         Lookup.record(receipt.selection, bundleIdentifier: receipt.bundleIdentifier, defaults: defaults)
         let reopened = UserDefaults(suiteName: suite)!
-        let saved = Lookup.receipts(from: reopened.data(forKey: Lookup.receiptsKey)!)[receipt.selection.repository]
+        let saved = Lookup.repositoryReceipts(from: reopened.data(forKey: Lookup.receiptsKey)!, repositories: [receipt.selection.repository]).first
         precondition(saved == receipt)
         let nextSelection = Lookup.Selection(repository: receipt.selection.repository, asset: nextAsset.name,
                                              tag: nextRelease.tag_name, publishedAt: nextRelease.published_at)
         precondition(Lookup.expectedBundle(for: nextSelection, defaults: reopened) == receipt.bundleIdentifier)
         Lookup.record(nextSelection, bundleIdentifier: receipt.bundleIdentifier, defaults: reopened)
-        let updated = Lookup.receipts(from: reopened.data(forKey: Lookup.receiptsKey)!)[receipt.selection.repository]
+        let updated = Lookup.repositoryReceipts(from: reopened.data(forKey: Lookup.receiptsKey)!, repositories: [receipt.selection.repository]).first
         precondition(updated?.isUpdate(nextRelease, asset: nextAsset, installed: installed("0.3.22")) == false)
         print("PASS: persistent receipts, newer-release detection, variant matching, and downgrade rejection")
 
@@ -314,6 +314,64 @@ struct GitReleaseImportTests {
             fatalError("Accepted a private GitLab project")
         } catch Lookup.LookupError.notFound {}
         print("PASS: GitLab nested project, separated credential scope, public IPA links, and private rejection")
+
+        // Regression: public exact latest alias pins a specific asset and keeps
+        // its checksum even when tracking is disabled.
+        let alias = Lookup.DirectAsset("https://github.com/Example/Project/releases/latest/download/App.ipa")!
+        let shaAsset = Lookup.Asset(name: "App.ipa", state: "uploaded",
+            browser_download_url: URL(string: "https://github.com/Example/Project/releases/download/v2/App.ipa")!,
+            digest: "sha256:" + abc)
+        let shaRelease = Lookup.Release(tag_name: "v2", draft: false, prerelease: false,
+            assets: [shaAsset], published_at: Date(), repositoryURL: repo.sourceURL.absoluteString)
+        precondition(alias.asset(in: shaRelease) == shaAsset)
+        precondition(Lookup.DirectAsset(alias.url.absoluteString + "?download=1")?.asset(in: shaRelease) == shaAsset)
+        precondition(Lookup.DirectAsset("https://github.com/Other/Project/releases/latest/download/App.ipa")!.asset(in: shaRelease) == nil)
+        for track in [false, true] {
+            let context = Lookup.InstallContext(repository: repo, release: shaRelease, asset: shaAsset, trackSource: track)
+            precondition(context.integrity.requirement == .sha256(abc) && (context.selection != nil) == track)
+        }
+        let numericPackage = Lookup.DirectAsset("https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/App.ipa")!
+        precondition(numericPackage.projectID == 42 && numericPackage.repository == nil)
+        if case .direct = Lookup.installTarget(for: numericPackage.url.absoluteString) {} else { fatalError("Generic package URL was treated as a repository") }
+        precondition(numericPackage.asset(in: parsedGitLab)?.name == "App.ipa")
+        let encodedPackage = Lookup.DirectAsset("https://gitlab.com/api/v4/projects/Group%2FSubgroup%2FExample-iOS/packages/generic/release/v2/Public%2Eipa")!
+        precondition(encodedPackage.repository?.sourceURL == gitlab.sourceURL)
+        precondition(encodedPackage.asset(in: encodedRelease) == app)
+        precondition(Lookup.DirectAsset("https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/%2e%2e%2fApp.ipa") == nil)
+        let companionRelease = Data(#"{"tag_name":"v2","released_at":"2025-01-02T11:22:33Z","assets":{"links":[{"url":"https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/App.ipa"},{"url":"https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/App.ipa.sha256"},{"url":"https://gitlab.com/api/v4/projects/43/packages/generic/release/v2/App.ipa.sha256"}]}}"#.utf8)
+        let companion = try Lookup.decodeGitLab(companionRelease, project: project).assets[0]
+        precondition(companion.checksumURL?.absoluteString == "https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/App.ipa.sha256")
+        precondition(Lookup.parseCompanion(Data((abc + "  App.ipa\n").utf8), filename: "App.ipa").requirement == .sha256(abc))
+        precondition(Lookup.parseCompanion(Data((abc + " *App.ipa\n").utf8), filename: "App.ipa").requirement == .sha256(abc))
+        for invalid in [abc + "  Other.ipa", abc + "\n" + abc, "sha1:" + abc, String(repeating: "a", count: 4097)] {
+            precondition(Lookup.parseCompanion(Data(invalid.utf8), filename: "App.ipa").requirement == .invalid)
+        }
+        // Legacy single-repo receipt migrates only the replaced bundle, not
+        // other distinct apps. Ambiguity suppresses automatic update claims.
+        defaults.set(try JSONEncoder().encode([manicSelection.repository: manicReceipt]), forKey: Lookup.receiptsKey)
+        let tvSelection = Lookup.Selection(repository: manicSelection.repository, asset: tv.name, tag: manic.tag_name, publishedAt: nil)
+        Lookup.record(tvSelection, bundleIdentifier: "test.manic.tv", installedVersion: "2.1.0", defaults: defaults)
+        let both = Lookup.repositoryReceipts(from: defaults.data(forKey: Lookup.receiptsKey)!, repositories: [manicSelection.repository])
+        precondition(both.count == 2 && Lookup.receipt(for: phone, release: manic, among: both)?.bundleIdentifier == "test.manic")
+        precondition(Lookup.receipt(for: tv, release: manic, among: both)?.bundleIdentifier == "test.manic.tv")
+        let replacement = Lookup.Selection(repository: manicSelection.repository, asset: watch.name, tag: manic.tag_name, publishedAt: nil)
+        Lookup.record(replacement, bundleIdentifier: "test.manic", defaults: defaults)
+        let replaced = Lookup.repositoryReceipts(from: defaults.data(forKey: Lookup.receiptsKey)!, repositories: [manicSelection.repository])
+        precondition(replaced.count == 2 && Lookup.receipt(for: phone, release: manic, among: replaced) == nil)
+        precondition(Lookup.receipt(for: watch, release: manic, among: replaced)?.bundleIdentifier == "test.manic")
+        let cooldown = GitProviderAPI.Cooldowns()
+        let now = Date()
+        let throttled = HTTPURLResponse(url: repo.request.url!, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After":"120"])!
+        await cooldown.observe(throttled, provider: .github, authenticated: false, now: now)
+        do { try await cooldown.check(.github, authenticated: false, now: now); fatalError("Cooldown ignored") }
+        catch Lookup.LookupError.rateLimited {}
+        try await cooldown.check(.gitlab, authenticated: false, now: now)
+        try await cooldown.check(.github, authenticated: true, now: now)
+        try await cooldown.check(.github, authenticated: false, now: now.addingTimeInterval(121))
+        let present = Lookup.Presentation(repositoryName: "Name", summary: "Summary", icon: URL(string: "https://example.com/icon.png"), publisher: "Owner")
+        let unavailable = Lookup.Presentation(repositoryName: nil, summary: nil, icon: nil, publisher: nil)
+        precondition(unavailable.preservingMissingFields(from: present) == present)
+        print("PASS: audit regressions: pinned aliases, independent checksum, exact package URLs, companions, migrated multi-app receipts, cooldown and metadata recovery")
 
         if CommandLine.arguments.contains("--gitlab-ipa") {
             let repo = try Lookup.Repository("https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver")

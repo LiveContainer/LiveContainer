@@ -43,10 +43,44 @@ enum GitProviderAPI {
         return request
     }
 
+    // Per-provider cooldown is shared by all concurrent lookups in this module.
+    // Token presence selects the public/authenticated quota; no token is stored.
+    actor Cooldowns {
+        private var deadlines: [String: Date] = [:]
+
+        func check(_ provider: Provider, authenticated: Bool, now: Date = Date()) throws {
+            let key = provider.rawValue + (authenticated ? ":authenticated" : ":public")
+            if let until = deadlines[key], until > now { throw GitReleaseImport.LookupError.rateLimited }
+            deadlines.removeValue(forKey: key)
+        }
+
+        func observe(_ response: URLResponse, provider: Provider, authenticated: Bool, now: Date = Date()) {
+            guard let http = response as? HTTPURLResponse else { return }
+            let exhausted = http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0"
+                || http.value(forHTTPHeaderField: "RateLimit-Remaining") == "0"
+            let retry = http.value(forHTTPHeaderField: "Retry-After")
+            guard exhausted || http.statusCode == 429 || (http.statusCode == 403 && retry != nil) else { return }
+            let reset = http.value(forHTTPHeaderField: "X-RateLimit-Reset") ?? http.value(forHTTPHeaderField: "RateLimit-Reset")
+            let retryDate = retry.flatMap { TimeInterval($0) }.map { now.addingTimeInterval(max(0, $0)) }
+            let resetDate = reset.flatMap { TimeInterval($0) }.map { Date(timeIntervalSince1970: $0) }
+            let until = max(retryDate ?? now, resetDate ?? now)
+            let key = provider.rawValue + (authenticated ? ":authenticated" : ":public")
+            deadlines[key] = max(deadlines[key] ?? now, until > now ? until : now.addingTimeInterval(60))
+        }
+    }
+
+    static let cooldowns = Cooldowns()
+
     static func data(for request: URLRequest, session: URLSession, provider: Provider = .github) async throws -> (Data, URLResponse) {
         guard isAPI(request.url, provider: provider) else { throw GitReleaseImport.LookupError.unavailable }
-        let secured = authorized(request, token: GitTokenStore.read(provider: provider), provider: provider)
-        return try await session.data(for: secured, delegate: APIRedirectGuard(provider: provider))
+        let token = GitTokenStore.read(provider: provider)
+        let secured = authorized(request, token: token, provider: provider)
+        let authenticated = secured.value(forHTTPHeaderField: "Authorization") != nil
+            || secured.value(forHTTPHeaderField: "PRIVATE-TOKEN") != nil
+        if session === self.session { try await cooldowns.check(provider, authenticated: authenticated) }
+        let (data, response) = try await session.data(for: secured, delegate: APIRedirectGuard(provider: provider))
+        if session === self.session { await cooldowns.observe(response, provider: provider, authenticated: authenticated) }
+        return (data, response)
     }
 
     final class APIRedirectGuard: NSObject, URLSessionTaskDelegate {

@@ -59,7 +59,7 @@ struct InstallFromURLSheet: View {
                 }
                 if let directAsset {
                     Section {
-                        if GitReleaseImport.isSaved(directAsset.repository) {
+                        if directAsset.repository.map({ GitReleaseImport.isSaved($0) }) == true {
                             Label("Already in Sources", systemImage: "checkmark")
                                 .foregroundStyle(.secondary)
                         } else {
@@ -175,7 +175,7 @@ struct InstallFromURLSheet: View {
         case .direct:
             if let directAsset {
                 onInstall(.directGit(directAsset,
-                                     addSource: addToSources || GitReleaseImport.isSaved(directAsset.repository)))
+                                     addSource: addToSources || directAsset.repository.map({ GitReleaseImport.isSaved($0) }) == true))
             } else {
                 onInstall(.direct(input))
             }
@@ -187,8 +187,9 @@ struct InstallFromURLSheet: View {
                 do {
                     let release = try await GitReleaseImport.load(repository)
                     guard !Task.isCancelled else { return }
+                    let canonical = release.repositoryURL.flatMap { try? GitReleaseImport.Repository($0) } ?? repository
                     gitSource = ReleaseResult(repository: repository, release: release,
-                                         isSavedSource: GitReleaseImport.isSaved(repository))
+                                         isSavedSource: GitReleaseImport.isSaved(repository) || GitReleaseImport.isSaved(canonical))
                     selected = release.assets.count == 1 ? release.assets.first : nil
                 } catch {
                     guard !Task.isCancelled else { return }

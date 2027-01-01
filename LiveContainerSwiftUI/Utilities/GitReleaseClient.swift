@@ -17,7 +17,54 @@ extension GitReleaseImport {
         }
         let (data, response) = try await GitProviderAPI.data(for: request, session: session)
         guard let http = response as? HTTPURLResponse else { throw LookupError.unavailable }
-        return try decode(data, response: http, repository: repository)
+        do {
+            return try decode(data, response: http, repository: repository)
+        } catch LookupError.noIPA {
+            // GitHub returns /repositories/{id}/releases/... for a transferred repo.
+            // The original slug lookup must independently resolve to that same ID.
+            let segments = http.url?.pathComponents ?? []
+            guard segments.count >= 5, segments[1] == "repositories", let id = Int(segments[2]) else {
+                throw LookupError.noIPA
+            }
+            struct Identity: Decodable { let id: Int; let full_name: String; let `private`: Bool }
+            let endpoint = URL(string: "https://api.github.com/repos/" + repository.slug)!
+            let (identityData, identityResponse) = try await GitProviderAPI.data(for: URLRequest(url: endpoint), session: session)
+            try checkResponse(identityResponse)
+            let identity = try JSONDecoder().decode(Identity.self, from: identityData)
+            guard identity.id == id, !identity.private,
+                  let canonical = try? Repository("https://github.com/" + identity.full_name) else {
+                throw LookupError.noIPA
+            }
+            return try decode(data, response: http, repository: canonical)
+        }
+    }
+
+    struct DirectResolution {
+        let repository: Repository
+        let release: Release
+        let asset: Asset
+    }
+
+    static func resolveDirect(_ direct: DirectAsset, session: URLSession = GitProviderAPI.session) async throws -> DirectResolution {
+        let repository: Repository
+        if let id = direct.projectID {
+            let project = try await loadGitLabProject(id: id, session: session)
+            repository = try Repository("https://gitlab.com/" + project.path_with_namespace)
+        } else if let known = direct.repository {
+            repository = known
+        } else { throw LookupError.invalidRepository }
+
+        let release: Release
+        do {
+            release = try await load(repository, session: session, tag: direct.tag)
+        } catch LookupError.notFound where direct.provider == .gitlab && direct.tag != nil {
+            // Generic package versions need not equal release tags, so try
+            // latest metadata, but only accept the exact published URL.
+            release = try await load(repository, session: session)
+        }
+        let canonical = release.repositoryURL.flatMap { try? Repository($0) } ?? repository
+        guard let asset = direct.asset(in: release, verifiedRepository: canonical) else { throw LookupError.noIPA }
+        return DirectResolution(repository: canonical, release: release, asset: asset)
     }
 
     static func lookupMessage(_ error: Error, provider: GitReleaseImport.Provider) -> String {
@@ -66,6 +113,7 @@ extension GitReleaseImport {
                 && filenames.insert(asset.name).inserted
         }
         guard !assets.isEmpty else { throw LookupError.noIPA }
-        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets, published_at: release.published_at)
+        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets.map { Asset(name: $0.name, state: $0.state, browser_download_url: $0.browser_download_url, digest: $0.digest) },
+                       published_at: release.published_at, repositoryURL: repository.sourceURL.absoluteString)
     }
 }

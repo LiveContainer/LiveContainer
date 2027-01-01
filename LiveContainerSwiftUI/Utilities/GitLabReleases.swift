@@ -26,16 +26,45 @@ extension GitReleaseImport {
         let assets: Assets
     }
 
-    static func loadGitLabProject(_ repository: Repository, session: URLSession = GitProviderAPI.session) async throws -> GitLabProject {
+    static func loadGitLabProject(_ repository: Repository, session: URLSession = GitProviderAPI.session, allowCached: Bool = false) async throws -> GitLabProject {
         guard repository.provider == .gitlab else { throw LookupError.invalidRepository }
-        let request = URLRequest(url: repository.gitLabProjectEndpoint, timeoutInterval: 15)
+        return try await loadGitLabProject(endpoint: repository.gitLabProjectEndpoint, expectedSlug: repository.slug, expectedID: nil, session: session, allowCached: allowCached)
+    }
+
+    static func loadGitLabProject(id: Int, session: URLSession) async throws -> GitLabProject {
+        guard id > 0 else { throw LookupError.invalidRepository }
+        let endpoint = URL(string: "https://gitlab.com/api/v4/projects/\(id)")!
+        return try await loadGitLabProject(endpoint: endpoint, expectedSlug: nil, expectedID: id, session: session, allowCached: false)
+    }
+
+    private actor GitLabProjectCache {
+        struct Entry { let project: GitLabProject; let expires: Date }
+        var entries: [URL: Entry] = [:]
+        func get(_ key: URL) -> GitLabProject? {
+            guard let entry = entries[key], entry.expires > Date() else { entries.removeValue(forKey: key); return nil }
+            return entry.project
+        }
+        func put(_ project: GitLabProject, key: URL) {
+            if entries.count >= 128 { entries = entries.filter { $0.value.expires > Date() }; if entries.count >= 128 { entries.removeAll() } }
+            entries[key] = Entry(project: project, expires: Date().addingTimeInterval(300))
+        }
+    }
+
+    private static let gitLabProjectCache = GitLabProjectCache()
+
+    private static func loadGitLabProject(endpoint: URL, expectedSlug: String?, expectedID: Int?, session: URLSession, allowCached: Bool) async throws -> GitLabProject {
+        if allowCached, session === GitProviderAPI.session, let cached = await gitLabProjectCache.get(endpoint) { return cached }
+        let request = URLRequest(url: endpoint, timeoutInterval: 15)
         let (data, response) = try await GitProviderAPI.data(for: request, session: session, provider: .gitlab)
         try checkResponse(response)
         guard let project = try? JSONDecoder().decode(GitLabProject.self, from: data),
               project.visibility == "public", project.id > 0,
-              project.path_with_namespace.lowercased() == repository.slug.lowercased() else {
+              expectedSlug.map({ project.path_with_namespace.lowercased() == $0.lowercased() }) ?? true,
+              expectedID.map({ project.id == $0 }) ?? true,
+              (try? Repository("https://gitlab.com/" + project.path_with_namespace)) != nil else {
             throw LookupError.notFound
         }
+        if session === GitProviderAPI.session { await gitLabProjectCache.put(project, key: endpoint) }
         return project
     }
 
@@ -59,10 +88,19 @@ extension GitReleaseImport {
             } ?? base
             let filename = url.lastPathComponent
             guard url.pathExtension.lowercased() == "ipa", found.insert(filename).inserted else { return nil }
-            return Asset(name: filename, state: "uploaded", browser_download_url: url)
+            let companions = release.assets.links.filter {
+                isGitLabAssetURL($0.url, project: project)
+                    && $0.url.lastPathComponent == base.lastPathComponent + ".sha256"
+                    && $0.url.deletingLastPathComponent() == base.deletingLastPathComponent()
+            }
+            // Companion must be explicitly published as an exact sibling. Ambiguity fails closed.
+            let invalidCompanion = companions.count > 1 ? "invalid" : nil
+            return Asset(name: filename, state: "uploaded", browser_download_url: url,
+                         digest: invalidCompanion, originalURL: base,
+                         checksumURL: companions.count == 1 ? companions[0].url : nil)
         }
         guard !assets.isEmpty else { throw LookupError.noIPA }
-        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets, published_at: published)
+        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets, published_at: published, repositoryURL: "https://gitlab.com/" + project.path_with_namespace)
     }
 
     private static func isGitLabAssetURL(_ url: URL, project: GitLabProject) -> Bool {

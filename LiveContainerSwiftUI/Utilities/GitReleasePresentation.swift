@@ -6,6 +6,15 @@ extension GitReleaseImport {
         let summary: String?
         let icon: URL?
         let publisher: String?
+
+        func preservingMissingFields(from previous: Presentation?) -> Presentation {
+            Presentation(repositoryName: repositoryName ?? previous?.repositoryName,
+                         summary: summary ?? previous?.summary,
+                         icon: icon ?? previous?.icon,
+                         publisher: publisher ?? previous?.publisher)
+        }
+
+        var isComplete: Bool { repositoryName != nil && summary != nil && icon != nil && publisher != nil }
     }
 
     private struct RepositoryDetails: Decodable {
@@ -15,6 +24,8 @@ extension GitReleaseImport {
         }
         let name: String
         let description: String?
+        let default_branch: String?
+        let full_name: String?
         let owner: Owner
     }
 
@@ -31,7 +42,7 @@ extension GitReleaseImport {
     // Metadata is optional and never blocks loading the release or changing sources.
     static func loadPresentation(_ repository: Repository, session: URLSession = GitProviderAPI.session) async -> Presentation {
         if repository.provider == .gitlab {
-            guard let project = try? await loadGitLabProject(repository, session: session) else {
+            guard let project = try? await loadGitLabProject(repository, session: session, allowCached: true) else {
                 return Presentation(repositoryName: nil, summary: nil, icon: nil, publisher: nil)
             }
             let avatar = project.avatar_url.flatMap {
@@ -50,7 +61,8 @@ extension GitReleaseImport {
         async let files = metadata([RepositoryFile].self, from: api.appendingPathComponent("contents/app"), session: session)
         let (repo, entries) = await (details, files)
         let names = ["AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "AppIcon.png", "icon.png"]
-        let prefix = "/\(repository.slug.lowercased())/"
+        let canonical = repo?.full_name.flatMap { try? Repository("https://github.com/" + $0) } ?? repository
+        let prefix = "/\(canonical.slug.lowercased())/"
         let appIcon = names.lazy.compactMap { name in
             entries?.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.download_url
         }.first { url in
@@ -60,7 +72,17 @@ extension GitReleaseImport {
         let avatar = repo?.owner.avatar_url.flatMap { url in
             url.scheme == "https" && url.host == "avatars.githubusercontent.com" ? url : nil
         }
-        return Presentation(repositoryName: repo?.name, summary: sourceSummary(repo?.description),
+        let summary = sourceSummary(repo?.description)
+        var fallback: String?
+        if summary == nil, let branch = repo?.default_branch,
+           let encoded = branch.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.~"))) {
+            for name in ["README.md", "README", "readme.md"] {
+                guard let url = URL(string: "https://raw.githubusercontent.com/" + canonical.slug + "/" + encoded + "/" + name),
+                      let data = await publicData(url, provider: .github, maxBytes: 16 * 1024, session: session) else { continue }
+                if let parsed = readmeSummary(String(decoding: data, as: UTF8.self)) { fallback = parsed; break }
+            }
+        }
+        return Presentation(repositoryName: repo?.name, summary: summary ?? fallback,
                             icon: appIcon ?? avatar, publisher: repo?.owner.login)
     }
 
@@ -73,12 +95,19 @@ extension GitReleaseImport {
         }
     }
 
-    private static func gitLabPublicData(_ url: URL, maxBytes: Int, session: URLSession) async -> Data? {
+    private static func publicData(_ url: URL, provider: Provider = .gitlab, maxBytes: Int, session: URLSession) async -> Data? {
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.setValue(nil, forHTTPHeaderField: "PRIVATE-TOKEN")
         request.setValue(nil, forHTTPHeaderField: "Authorization")
-        guard let (bytes, response) = try? await session.bytes(for: request, delegate: PublicMetadataRedirectGuard()),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        if session === GitProviderAPI.session, provider == .gitlab {
+            do { try await GitProviderAPI.cooldowns.check(provider, authenticated: false) } catch { return nil }
+        }
+        request.setValue("bytes=0-\(maxBytes - 1)", forHTTPHeaderField: "Range")
+        guard let (bytes, response) = try? await session.bytes(for: request, delegate: PublicMetadataRedirectGuard()) else { return nil }
+        if session === GitProviderAPI.session, provider == .gitlab {
+            await GitProviderAPI.cooldowns.observe(response, provider: provider, authenticated: false)
+        }
+        guard let status = (response as? HTTPURLResponse)?.statusCode, [200, 206].contains(status) else { return nil }
         var data = Data()
         do {
             for try await byte in bytes {
@@ -98,7 +127,7 @@ extension GitReleaseImport {
     private static func gitLabTree(_ projectID: Int, directory: String, session: URLSession) async -> [GitLabFile] {
         var url = URLComponents(string: "https://gitlab.com/api/v4/projects/\(projectID)/repository/tree")!
         url.queryItems = [.init(name: "ref", value: "HEAD"), .init(name: "path", value: directory), .init(name: "per_page", value: "100")]
-        guard let endpoint = url.url, let data = await gitLabPublicData(endpoint, maxBytes: 64 * 1024, session: session),
+        guard let endpoint = url.url, let data = await publicData(endpoint, maxBytes: 64 * 1024, session: session),
               let files = try? JSONDecoder().decode([GitLabFile].self, from: data) else { return [] }
         return files.filter { $0.type == "blob" }
     }
@@ -119,7 +148,7 @@ extension GitReleaseImport {
 
     private static func gitLabReadmeSummary(_ projectID: Int, session: URLSession) async -> String? {
         guard let url = gitLabRawFileURL(projectID, path: "README.md"),
-              let text = await gitLabPublicData(url, maxBytes: 16 * 1024, session: session) else { return nil }
+              let text = await publicData(url, maxBytes: 16 * 1024, session: session) else { return nil }
         return readmeSummary(String(decoding: text, as: UTF8.self))
     }
 

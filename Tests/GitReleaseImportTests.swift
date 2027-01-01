@@ -158,6 +158,28 @@ struct GitReleaseImportTests {
         precondition(Lookup.sourceSummary("  An iOS emulator.\nBuilt for small screens. ") ==
                      "An iOS emulator. Built for small screens.")
 
+        precondition(Lookup.readmeSummary("# App\n\n[![badge](badge.png)](https://example.com)\n<sub>Video demo</sub>\n\nRuns your **library** on an iPhone with [Example](https://example.com).\nOffline too.\n\n## Installation\nInstructions") == "Runs your library on an iPhone with Example. Offline too.")
+        precondition(Lookup.readmeSummary("# App\n\n![Logo](icon.png)\n\n```bash\nsudo install foo\n```\n\n") == nil)
+        precondition(Lookup.readmeSummary(String(repeating: "word ", count: 100))?.count ?? 999 <= 200)
+        let metadataIcon = Lookup.gitLabRawFileURL(42, path: "app/AppIcon60x60@3x.png")!
+        precondition(metadataIcon.absoluteString == "https://gitlab.com/api/v4/projects/42/repository/files/app%2FAppIcon60x60%403x.png/raw?ref=HEAD")
+        precondition(!GitProviderAPI.isAPI(metadataIcon, provider: .gitlab))
+        print("PASS: bounded README description, app icon URL, and token isolation")
+
+        if CommandLine.arguments.contains("--gitlab-droiddeck") {
+            let repo = try Lookup.Repository("https://gitlab.com/droiddeck/DroidDeck-iOS")
+            let project = try await Lookup.loadGitLabProject(repo)
+            let release = try await Lookup.load(repo)
+            let presentation = await Lookup.loadPresentation(repo)
+            precondition(repo.displayName(publishedName: presentation.repositoryName) == "DroidDeck")
+            precondition(presentation.summary?.localizedCaseInsensitiveContains("Steam") == true)
+            guard let icon = presentation.icon else { fatalError("Missing GitLab icon") }
+            let (data, response) = try await URLSession.shared.data(from: icon)
+            precondition((response as? HTTPURLResponse)?.statusCode == 200)
+            precondition(data.prefix(8) == Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+            print("PASS: live public GitLab DroidDeck source: \(release.tag_name), project \(project.id), \(presentation.summary ?? ""), PNG icon \(data.count) bytes")
+        }
+
         let droidDeck = try Lookup.Repository("https://GitHub.com/Droid-Deck/DroidDeck-iOS/releases/")
         precondition(droidDeck.sourceURL.absoluteString == "https://github.com/droid-deck/droiddeck-ios")
         precondition(droidDeck.displayName(publishedName: "DroidDeck-iOS") == "DroidDeck")

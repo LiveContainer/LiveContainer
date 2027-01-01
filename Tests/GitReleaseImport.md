@@ -13,7 +13,10 @@ sources still use their existing entry points.
   `GitReleaseClient` handles GitHub releases and routes GitLab requests to
   `GitLabReleases`. GitLab's latest endpoint may include preview tags.
 - `GitReleasePresentation` resolves optional repo metadata and icons. Metadata
-  failure does not block an otherwise valid release.
+  failure does not block an otherwise valid release. If a public GitLab project has no
+  description or avatar, use a bounded, plain-text README summary and conventional
+  app icon files (app/ or repository root). These optional file requests are
+  token-free, same-project, and never follow README links.
 - `GitProviderAPI` and `GitTokenStore` keep optional credentials in separate
   Keychain items and scope them to provider API calls. Download and icon requests
   do not receive these credentials. Private repos and self-hosted GitLab are
@@ -56,6 +59,7 @@ On macOS from the repository root:
 sh Tests/git-release-import.sh
 # Optional network smoke checks, metadata only:
 sh Tests/git-release-import.sh --gitlab --gitlab-ipa --droiddeck --manic
+sh Tests/git-release-import.sh --gitlab-droiddeck
 ```
 
 On an iPhone:

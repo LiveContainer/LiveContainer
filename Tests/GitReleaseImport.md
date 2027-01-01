@@ -100,3 +100,16 @@ On an iPhone:
 - Paste https://gitlab.com/api/v4/projects/90847733/packages/generic/release-files/v0.4.0/DroidDeck.ipa and confirm it is recognized as a direct Git link rather than a repository. Add to Sources should be offered.
 - Expand https://gitlab.com/Munzzyy/wren-ios to check its published Wren-unsigned.ipa.sha256 companion path. No installation is necessary to inspect metadata; an unavailable or malformed companion blocks rather than downgrades verification.
 - Manic EMU v2.0.2 ships `ManicEMU.v2.0.2.SideloadJIT.ipa`; v2.1.0 changes the version in the filename and also offers Watch and TV variants. Verify that only `ManicEMU.v2.1.0.SideloadJIT.ipa` shows Update. Its bundle ID must still satisfy the existing install guard.
+
+### GitLab project attachment regression
+
+- Add https://gitlab.com/thepublic/bong-yeu and verify the latest release lists
+  the exact legacy project attachment release asset.
+- Add https://gitlab.com/elmtools/elmrelay-releases and verify the numeric
+  project attachment resolves to the same project's tagged release alias.
+- Paste the original published attachment links in Apps → Install from URL:
+  Add to Sources is offered and checksum handling is independent of tracking.
+  Attachment IDs must be exactly 32 hexadecimal characters; the owning public
+  project and exact release asset URL must be verified via the provider API.
+  Older attachments without a release tag cannot be resolved unless present in
+  latest release metadata. Unpublished or ambiguous links fail safely.

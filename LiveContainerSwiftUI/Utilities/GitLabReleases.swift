@@ -83,8 +83,20 @@ extension GitReleaseImport {
             // may take an IPA download to a different project or host.
             let base = link.url
             guard isGitLabAssetURL(base, project: project) else { return nil }
-            let url = link.direct_asset_url.flatMap {
-                isGitLabAssetURL($0, project: project) && $0.pathExtension.lowercased() == "ipa" ? $0 : nil
+            let isAttachment = URLComponents(url: base, resolvingAgainstBaseURL: false)
+                .flatMap(DirectAsset.decodedPath).flatMap(GitLabAttachment.init(path:)) != nil
+            let url = link.direct_asset_url.flatMap { alias -> URL? in
+                guard isGitLabAssetURL(alias, project: project), alias.pathExtension.lowercased() == "ipa" else { return nil }
+                if isAttachment, alias != base {
+                    // For attachment links prefer only a same-project, exact
+                    // tagged release alias for that same filename.
+                    guard let parts = URLComponents(url: alias, resolvingAgainstBaseURL: false),
+                          let path = DirectAsset.decodedPath(parts),
+                          let marker = path.firstIndex(of: "-"),
+                          Array(path.dropFirst(marker + 1).prefix(3)) == ["releases", release.tag_name, "downloads"],
+                          alias.lastPathComponent == base.lastPathComponent else { return nil }
+                }
+                return alias
             } ?? base
             let filename = url.lastPathComponent
             guard url.pathExtension.lowercased() == "ipa", found.insert(filename).inserted else { return nil }
@@ -116,6 +128,9 @@ extension GitReleaseImport {
               decoded.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") && !$0.contains("%") }) else {
             return false
         }
+        if let path = DirectAsset.decodedPath(parts), let attachment = GitLabAttachment(path: path) {
+            return attachment.belongs(to: project)
+        }
         let slug = project.path_with_namespace.lowercased()
         if decoded.starts(with: ["api", "v4", "projects"]), decoded.count == 9 {
             return (decoded[3] == String(project.id) || decoded[3] == slug)
@@ -125,7 +140,7 @@ extension GitReleaseImport {
         let namespace = slug.split(separator: "/").map(String.init)
         let rest = decoded.dropFirst(namespace.count)
         return decoded.starts(with: namespace) && rest.count >= 3
-            && rest.first == "-" && ["releases", "uploads", "package_files"].contains(rest.dropFirst().first ?? "")
+            && rest.first == "-" && ["releases", "package_files"].contains(rest.dropFirst().first ?? "")
             && rest.allSatisfy { !$0.contains("/") }
     }
 

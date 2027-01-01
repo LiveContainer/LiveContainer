@@ -87,14 +87,59 @@ enum GitReleaseImport {
     }
 
     enum InstallTarget {
-        case repository(Repository), manifest, direct
+        case repository(Repository), manifest, direct, invalidGitAttachment
     }
 
     static func installTarget(for address: String) -> InstallTarget {
         if DirectAsset(address) != nil { return .direct }
+        // Never let malformed GitLab attachment URLs fall through to ordinary
+        // unverified direct installation or be misread as a nested repository.
+        if GitLabAttachment.looksLikeAttachment(address) { return .invalidGitAttachment }
         if let repository = try? Repository(address) { return .repository(repository) }
         if URLComponents(string: address)?.scheme?.lowercased() == "itms-services" { return .manifest }
         return .direct
+    }
+
+    /// GitLab has three project attachment URL forms. The path identifies a
+    /// candidate project only; the public release must publish this exact URL.
+    struct GitLabAttachment {
+        let repository: Repository?
+        let projectID: Int?
+
+        init?(path: [String]) {
+            guard path.count >= 5, path[path.count - 3] == "uploads",
+                  path[path.count - 2].range(of: #"^[0-9a-fA-F]{32}$"#, options: .regularExpression) != nil else { return nil }
+            var prefix = Array(path.dropLast(3))
+            if prefix.count == 3, prefix.prefix(2).elementsEqual(["-", "project"]) {
+                guard let id = Int(prefix[2]), id > 0, String(id) == prefix[2] else { return nil }
+                projectID = id
+                repository = nil
+                return
+            }
+            if prefix.last == "-" { prefix.removeLast() }
+            let slug = prefix.joined(separator: "/")
+            guard let parsed = try? Repository("https://gitlab.com/" + slug),
+                  parsed.slug == slug else { return nil }
+            repository = parsed
+            projectID = nil
+        }
+
+        func belongs(to project: GitLabProject) -> Bool {
+            if let projectID { return projectID == project.id }
+            return repository?.slug.lowercased() == project.path_with_namespace.lowercased()
+        }
+
+        static func looksLikeAttachment(_ address: String) -> Bool {
+            guard let parts = URLComponents(string: address), parts.host?.lowercased() == "gitlab.com",
+                  parts.url?.pathExtension.lowercased() == "ipa" else { return false }
+            let path = parts.percentEncodedPath.split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
+            guard let marker = path.firstIndex(of: "uploads"), marker >= 2 else { return false }
+            if let separator = path.firstIndex(of: "-") {
+                return (separator >= 2 && marker == separator + 1)
+                    || (separator == 0 && marker == 3 && path.dropFirst().first == "project")
+            }
+            return marker == path.count - 3
+        }
     }
 
     struct DirectAsset {
@@ -167,8 +212,14 @@ enum GitReleaseImport {
                     return
                 }
             }
-            guard let path = Self.decodedPath(parts),
-                  let location = Self.location(in: path, provider: provider),
+            guard let path = Self.decodedPath(parts) else { return nil }
+            if provider == .gitlab, let attachment = GitLabAttachment(path: path) {
+                repository = attachment.repository
+                projectID = attachment.projectID
+                tag = nil
+                return
+            }
+            guard let location = Self.location(in: path, provider: provider),
                   let repository = try? Repository("https://\(host)/\(location.project.joined(separator: "/"))") else { return nil }
             self.repository = repository
             self.projectID = nil
@@ -177,7 +228,7 @@ enum GitReleaseImport {
 
         private typealias Location = (project: ArraySlice<String>, tag: String?)
 
-        private static func decodedPath(_ parts: URLComponents) -> [String]? {
+        static func decodedPath(_ parts: URLComponents) -> [String]? {
             // Decode one segment at a time. Encoded slashes cannot change the
             // repository boundary, and decoded percent signs cannot be decoded again.
             let raw = parts.percentEncodedPath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
@@ -219,7 +270,7 @@ enum GitReleaseImport {
                     return (project, assetPath[1])
                 }
                 return nil
-            case "uploads", "package_files":
+            case "package_files":
                 return (project, nil)
             default:
                 return nil

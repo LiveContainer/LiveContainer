@@ -179,6 +179,8 @@ struct InstallFromURLSheet: View {
             } else {
                 onInstall(.direct(input))
             }
+        case .invalidGitAttachment:
+            errorMessage = "lc.appList.urlInvalidError".loc
         case .manifest:
             onInstall(.manifest(input))
         case .repository(let repository):

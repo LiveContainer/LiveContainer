@@ -23,7 +23,7 @@ struct GitReleaseImportTests {
         precondition(directOld?.repository?.slug == "Droid-Deck/DroidDeck-iOS" && directOld?.tag == "v0.3.21")
         let labDirect = Lookup.DirectAsset("https://gitlab.com/team/mobile/test/-/releases/v1.2/downloads/ios/Test.ipa")
         precondition(labDirect?.repository?.slug == "team/mobile/test" && labDirect?.tag == "v1.2")
-        precondition(Lookup.DirectAsset("https://gitlab.com/team/test/-/uploads/hash/Test.ipa")?.repository?.slug == "team/test")
+        precondition(Lookup.DirectAsset("https://gitlab.com/team/test/-/uploads/0123456789abcdef0123456789abcdef/Test.ipa")?.repository?.slug == "team/test")
         let labLatest = Lookup.DirectAsset("https://gitlab.com/team/mobile/test/-/releases/permalink/latest/downloads/Test.ipa")
         precondition(labLatest?.repository?.slug == "team/mobile/test" && labLatest?.tag == nil)
         precondition(Lookup.DirectAsset("https://github.com/team/test/releases/latest/download/Test.ipa") != nil)
@@ -289,7 +289,7 @@ struct GitReleaseImportTests {
         }
         let project = Lookup.GitLabProject(id: 42, name: "Example", path_with_namespace: gitlab.slug,
                                            visibility: "public", description: nil, avatar_url: nil, namespace: nil)
-        let glRelease = Data(#"{"tag_name":"v2","released_at":"2025-01-02T11:22:33.040Z","assets":{"links":[{"url":"https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/App.ipa"},{"url":"https://gitlab.com/Group/Subgroup/Example-iOS/-/uploads/hash/Second.ipa"},{"url":"https://gitlab.com/Other/Project/-/uploads/hash/Third.ipa"},{"url":"https://example.com/Different.ipa"},{"url":"https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/Readme.txt"}]}}"#.utf8)
+        let glRelease = Data(#"{"tag_name":"v2","released_at":"2025-01-02T11:22:33.040Z","assets":{"links":[{"url":"https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/App.ipa"},{"url":"https://gitlab.com/Group/Subgroup/Example-iOS/-/uploads/0123456789abcdef0123456789abcdef/Second.ipa"},{"url":"https://gitlab.com/Other/Project/-/uploads/0123456789abcdef0123456789abcdef/Third.ipa"},{"url":"https://example.com/Different.ipa"},{"url":"https://gitlab.com/api/v4/projects/42/packages/generic/release/v2/Readme.txt"}]}}"#.utf8)
         let parsedGitLab = try Lookup.decodeGitLab(glRelease, project: project)
         precondition(parsedGitLab.tag_name == "v2")
         precondition(parsedGitLab.assets.map(\.name) == ["App.ipa", "Second.ipa"])
@@ -372,6 +372,70 @@ struct GitReleaseImportTests {
         let unavailable = Lookup.Presentation(repositoryName: nil, summary: nil, icon: nil, publisher: nil)
         precondition(unavailable.preservingMissingFields(from: present) == present)
         print("PASS: audit regressions: pinned aliases, independent checksum, exact package URLs, companions, migrated multi-app receipts, cooldown and metadata recovery")
+
+        // Project attachment hosting: legacy and numeric URLs must resolve
+        // only against exact same-project release links. Do not accept raw,
+        // malformed, cross-project, or guessed path/filename variants.
+        let hash = "ffcabf817a1908ff72be07e10b0a1f7d"
+        let legacyAttachment = "https://gitlab.com/Group/Subgroup/Example-iOS/uploads/" + hash + "/Legacy.ipa"
+        let numericAttachment = "https://gitlab.com/-/project/42/uploads/" + hash + "/Numeric.ipa"
+        let aliasAttachment = "https://gitlab.com/Group/Subgroup/Example-iOS/-/releases/v2/downloads/Numeric.ipa"
+        let wrongProject = numericAttachment.replacingOccurrences(of: "/42/", with: "/43/")
+        let wrongSlug = legacyAttachment.replacingOccurrences(of: "/Example-iOS/", with: "/Other/")
+        let malformed = legacyAttachment.replacingOccurrences(of: hash, with: "invalid")
+        let unsafePath = legacyAttachment.replacingOccurrences(of: "/Legacy.ipa", with: "/%2e%2e%2fLegacy.ipa")
+        let wrongTagAlias = aliasAttachment.replacingOccurrences(of: "/v2/", with: "/v1/")
+        let linkObjects: [[String: String]] = [
+            ["url": legacyAttachment, "direct_asset_url": legacyAttachment],
+            ["url": numericAttachment, "direct_asset_url": aliasAttachment],
+            ["url": wrongProject, "direct_asset_url": aliasAttachment],
+            ["url": wrongSlug, "direct_asset_url": aliasAttachment],
+            ["url": malformed, "direct_asset_url": aliasAttachment],
+            ["url": unsafePath, "direct_asset_url": aliasAttachment]
+        ]
+        let attachmentData = try JSONSerialization.data(withJSONObject: [
+            "tag_name": "v2", "released_at": "2025-01-02T11:22:33Z", "assets": ["links": linkObjects]
+        ])
+        let attachRelease = try Lookup.decodeGitLab(attachmentData, project: project)
+        precondition(attachRelease.assets.map(\.name) == ["Legacy.ipa", "Numeric.ipa"])
+        precondition(attachRelease.assets[1].browser_download_url.absoluteString == aliasAttachment)
+        for url in [legacyAttachment, numericAttachment, aliasAttachment] {
+            let direct = Lookup.DirectAsset(url)!
+            if case .direct = Lookup.installTarget(for: url) {} else { fatalError("Attachment incorrectly classified") }
+            precondition(direct.asset(in: attachRelease) != nil)
+            let asset = direct.asset(in: attachRelease)!
+            for track in [false, true] {
+                let context = Lookup.InstallContext(repository: gitlab, release: attachRelease, asset: asset, trackSource: track)
+                precondition(context.integrity.requirement == .missing && (context.selection != nil) == track)
+            }
+        }
+        precondition(Lookup.DirectAsset(numericAttachment)!.projectID == 42)
+        precondition(Lookup.DirectAsset(legacyAttachment)!.repository?.sourceURL == gitlab.sourceURL)
+        for url in [wrongProject, wrongSlug, legacyAttachment.replacingOccurrences(of: "/Legacy.ipa", with: "/Other.ipa")] {
+            precondition(Lookup.DirectAsset(url)!.asset(in: attachRelease) == nil)
+        }
+        for url in [malformed, unsafePath, numericAttachment.replacingOccurrences(of: "/42/", with: "/042/")] {
+            precondition(Lookup.DirectAsset(url) == nil)
+            if case .invalidGitAttachment = Lookup.installTarget(for: url) {} else { fatalError("Malformed attachment fell through: " + url) }
+        }
+        for bad in [wrongProject, wrongSlug, malformed, unsafePath,
+                    "https://other.example/Group/Subgroup/Example-iOS/uploads/" + hash + "/Legacy.ipa"] {
+            let invalidData = try JSONSerialization.data(withJSONObject: [
+                "tag_name": "v2", "released_at": "2025-01-02T11:22:33Z",
+                "assets": ["links": [["url": bad, "direct_asset_url": aliasAttachment]]]
+            ])
+            do {
+                _ = try Lookup.decodeGitLab(invalidData, project: project)
+                fatalError("Invalid underlying attachment accepted: " + bad)
+            } catch Lookup.LookupError.noIPA {}
+        }
+        let wrongAliasData = try JSONSerialization.data(withJSONObject: [
+            "tag_name": "v2", "released_at": "2025-01-02T11:22:33Z",
+            "assets": ["links": [["url": numericAttachment, "direct_asset_url": wrongTagAlias]]]
+        ])
+        let pinned = try Lookup.decodeGitLab(wrongAliasData, project: project)
+        precondition(pinned.assets[0].browser_download_url.absoluteString == numericAttachment)
+        print("PASS: exact GitLab project attachments, canonical pinned alias, tracking and malformed/cross-project rejection")
 
         if CommandLine.arguments.contains("--gitlab-ipa") {
             let repo = try Lookup.Repository("https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver")

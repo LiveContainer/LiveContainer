@@ -148,7 +148,10 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
         
         var primaryIconURL: URL? {
-            if let gitPresentation { return gitPresentation.icon }
+            if gitRepository != nil {
+                let singleAssetIcon = gitRelease.flatMap { $0.assets.count == 1 ? $0.assets.first?.iconURL : nil }
+                return singleAssetIcon ?? gitRelease?.iconURL ?? gitPresentation?.sourceIcon
+            }
             if let icon = source?.iconURL {
                 return icon
             }
@@ -573,15 +576,8 @@ struct LCSourcesView: View {
     @State private var isManagingSources = false
     @State private var isAddingSource = false
     @State private var installedGitApps: [GitReleaseImport.InstalledApp] = []
-    @State private var gitLink: GitLink?
     @AppStorage(GitReleaseImport.receiptsKey) private var gitReceipts = Data()
     @ObservedObject var handler: LCSourceURLHandler
-
-    private struct GitLink: Identifiable {
-        let repository: GitReleaseImport.Repository
-        let asset: GitReleaseImport.Asset
-        var id: String { repository.sourceURL.absoluteString + "/" + asset.name }
-    }
 
     var body: some View {
         NavigationView {
@@ -613,11 +609,6 @@ struct LCSourcesView: View {
                                     onInstall: install(app:),
                                     gitReceipts: receipts,
                                     installedGitApps: installedGitApps,
-                                    onGitLink: { asset in
-                                        guard let repository = item.gitRepository else { return }
-                                        gitLink = GitLink(repository: repository, asset: asset)
-                                    },
-                                    canLinkGitApp: !installedGitApps.isEmpty,
                                     onGitInstall: { asset in installGitAsset(asset, from: item) },
                                     filteredGitAssets: gitAssets(for: item),
                                     onRemove: { sourcePendingRemoval = item },
@@ -703,33 +694,6 @@ struct LCSourcesView: View {
             if let url = notification.object as? URL { viewModel.revealSavedGitSource(url) }
         }
         .searchable(text: $searchContext.query, placement: .navigationBarDrawer(displayMode: .always))
-        .sheet(item: $gitLink) { link in
-            NavigationView {
-                List(installedGitApps) { app in
-                    Button {
-                        let selection = GitReleaseImport.Selection(repository: link.repository.sourceURL.absoluteString,
-                                                                    asset: link.asset.name, tag: "", publishedAt: nil)
-                        GitReleaseImport.record(selection, bundleIdentifier: app.id, installedVersion: app.version)
-                        gitLink = nil
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(verbatim: app.name)
-                            Text(verbatim: "\(app.version) · \(app.id)")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .navigationTitle("Link Installed App")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("lc.common.cancel".loc) { gitLink = nil }
-                    }
-                }
-            }
-            .navigationViewStyle(.stack)
-        }
         .onReceive(NotificationCenter.default.publisher(for: GitReleaseImport.installedAppsResponse)) { notification in
             if let data = notification.object as? Data,
                let apps = try? JSONDecoder().decode([GitReleaseImport.InstalledApp].self, from: data) {
@@ -934,7 +898,13 @@ private struct ManageSourcesSheet: View {
                     } else {
                         ForEach(viewModel.sources, id: \.id) { item in
                             HStack(alignment: .top, spacing: 12) {
-                                SourceIconView(url: resolvedIconURL(for: item))
+                                Group {
+                                    if item.gitRepository != nil {
+                                        GitSourceIconView(url: resolvedIconURL(for: item), title: item.displayName)
+                                    } else {
+                                        SourceIconView(url: resolvedIconURL(for: item))
+                                    }
+                                }
                                     .frame(width: 36, height: 36)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 VStack(alignment: .leading, spacing: 4) {
@@ -1015,8 +985,6 @@ private struct AltStoreSourceSectionView: View {
     let onInstall: (AltStoreSourceApp) -> Void
     let gitReceipts: [GitReleaseImport.Receipt]
     let installedGitApps: [GitReleaseImport.InstalledApp]
-    let onGitLink: (GitReleaseImport.Asset) -> Void
-    let canLinkGitApp: Bool
     let onGitInstall: (GitReleaseImport.Asset) -> Void
     let filteredGitAssets: [GitReleaseImport.Asset]
     let onRemove: () -> Void
@@ -1029,7 +997,13 @@ private struct AltStoreSourceSectionView: View {
                     HStack(spacing: 10) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .foregroundStyle(.secondary)
-                        SourceIconView(url: item.primaryIconURL)
+                        Group {
+                            if item.gitRepository != nil {
+                                GitSourceIconView(url: item.primaryIconURL, title: item.displayName, installedPNG: sourceInstalledArtwork)
+                            } else {
+                                SourceIconView(url: item.primaryIconURL)
+                            }
+                        }
                             .frame(width: 36, height: 36)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         Text(item.source?.name ?? item.displayName)
@@ -1100,13 +1074,10 @@ private struct AltStoreSourceSectionView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(filteredGitAssets.prefix(50), id: \.name) { asset in
                         gitBanner(asset: asset, release: release)
-                        if installed(for: asset, release: release) == nil, canLinkGitApp {
-                            Button("Link Installed App") { onGitLink(asset) }
-                                .font(.footnote)
-                        }
+
                     }
                     if gitReceipts.contains(where: { $0.matchingAsset(in: release) == nil }) {
-                        Text("The previous IPA filename isn’t in this release. Choose a variant to continue tracking.")
+                        Text("The previously installed IPA variant is not in this release.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1155,9 +1126,17 @@ private struct AltStoreSourceSectionView: View {
         receipt(for: asset, release: release)?.isUpdate(release, asset: asset, installed: installed(for: asset, release: release)) == true
     }
 
+    private var sourceInstalledArtwork: Data? {
+        guard let release = item.gitRelease, release.assets.count == 1, let asset = release.assets.first else { return nil }
+        return GitReleaseImport.verifiedInstalledArtwork(for: asset, release: release, receipts: gitReceipts, installed: installedGitApps)
+    }
+
     private func gitBanner(asset: GitReleaseImport.Asset, release: GitReleaseImport.Release) -> some View {
         let presentation = item.gitPresentation
-        let installed = installed(for: asset, release: release)?.version
+        let installedApp = installed(for: asset, release: release)
+        let installed = installedApp?.version
+        let artwork = asset.iconURL ?? (release.assets.count == 1 ? (release.iconURL ?? presentation?.icon) : nil)
+        let installedArtwork = GitReleaseImport.verifiedInstalledArtwork(for: asset, release: release, receipts: gitReceipts, installed: installedGitApps)
         let isUpdate = isUpdate(for: asset, release: release)
         let metadata = installed.map { "Latest \(release.tag_name) • Installed \($0)" } ?? "Latest \(release.tag_name)"
         let version = AltStoreSourceAppVersion(version: release.tag_name, buildVersion: nil,
@@ -1166,14 +1145,15 @@ private struct AltStoreSourceSectionView: View {
         let app = AltStoreSourceApp(name: (asset.name as NSString).deletingPathExtension,
                                     bundleIdentifier: "", developerName: presentation?.publisher,
                                     subtitle: presentation?.publisher ?? item.gitRepository?.owner, description: presentation?.summary,
-                                    iconURL: presentation?.icon, tintColor: nil, screenshots: [],
+                                    iconURL: artwork, tintColor: nil, screenshots: [],
                                     versions: [version], latestVersion: version, isBeta: false)
         let source = AltStoreSource(name: item.displayName, identifier: nil, subtitle: nil, description: nil,
-                                    iconURL: presentation?.icon, headerURL: nil, tintColor: nil,
+                                    iconURL: item.primaryIconURL, headerURL: nil, tintColor: nil,
                                     website: item.url, apps: [app])
         return LCSourceAppBanner(app: app, source: source, installAction: { _ in onGitInstall(asset) },
                                  actionTitle: isUpdate ? "Update".loc : "lc.common.install".loc,
-                                 metadataOverride: metadata, showsDescription: true)
+                                 metadataOverride: metadata, showsDescription: true,
+                                 gitIconTitle: app.name, installedIconPNG: installedArtwork)
             .disabled(item.isLoading)
     }
 }
@@ -1185,6 +1165,8 @@ private struct LCSourceAppBanner: View {
     var actionTitle = "lc.common.install".loc
     var metadataOverride: String?
     var showsDescription = false
+    var gitIconTitle: String? = nil
+    var installedIconPNG: Data? = nil
     
     @AppStorage("dynamicColors") private var dynamicColors = true
     @Environment(\.colorScheme) var colorScheme
@@ -1228,7 +1210,13 @@ private struct LCSourceAppBanner: View {
     var body: some View {
         HStack {
             HStack(alignment: .center, spacing: 12) {
-                SourceIconView(url: app.iconURL)
+                Group {
+                    if let gitIconTitle {
+                        GitSourceIconView(url: app.iconURL, title: gitIconTitle, installedPNG: installedIconPNG)
+                    } else {
+                        SourceIconView(url: app.iconURL)
+                    }
+                }
                     .frame(width: 60, height: 60)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 6) {
@@ -1291,6 +1279,66 @@ private struct LCSourceAppBanner: View {
             RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
                 .fill(backgroundColor)
         }
+    }
+}
+
+// Git cards intentionally use a neutral native tile when no verified
+// artwork exists. Publisher avatars are only supplied to source rows.
+private struct GitSourceIconView: View {
+    let url: URL?
+    let title: String
+    var installedPNG: Data? = nil
+
+    var body: some View {
+        if let url {
+            AsyncImage(url: url) { phase in
+                if case .success(let image) = phase {
+                    image.resizable().scaledToFill()
+                } else {
+                    fallback
+                }
+            }
+        } else {
+            fallback
+        }
+    }
+
+    @ViewBuilder
+    private var fallback: some View {
+        if let storedImage {
+            storedImage.resizable().scaledToFill()
+        } else {
+            placeholder
+        }
+    }
+
+    private var storedImage: Image? {
+        guard let installedPNG else { return nil }
+        #if canImport(UIKit)
+        return UIImage(data: installedPNG).map { Image(uiImage: $0) }
+        #elseif canImport(AppKit)
+        return NSImage(data: installedPNG).map { Image(nsImage: $0) }
+        #else
+        return nil
+        #endif
+    }
+
+    private var placeholder: some View {
+        GeometryReader { proxy in
+            let size = min(proxy.size.width, proxy.size.height)
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.2)
+                    .fill(Color.secondary.opacity(0.12))
+                RoundedRectangle(cornerRadius: size * 0.2)
+                    .strokeBorder(.secondary.opacity(0.25), lineWidth: 1)
+                Text(verbatim: GitReleaseImport.iconInitials(title))
+                    .font(.system(size: size * 0.34, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

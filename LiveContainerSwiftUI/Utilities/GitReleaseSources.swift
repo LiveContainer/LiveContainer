@@ -70,7 +70,7 @@ extension GitReleaseImport {
         func isUpdate(_ release: Release, asset: Asset, installed: InstalledApp?) -> Bool {
             guard let installed, installed.id == bundleIdentifier, matchingAsset(in: release) == asset else { return false }
             // Only compare versions if this source's tags agree with its known
-            // packaged version, or the user linked an untracked install.
+            // packaged version, or a legacy receipt predates automatic tracking.
             let comparable = selection.tag.isEmpty || installedVersion == nil
                 || Self.compareVersions(selection.tag, installedVersion ?? "") == .orderedSame
             if comparable, let checked = Self.compareVersions(release.tag_name, installed.version) {
@@ -97,6 +97,7 @@ extension GitReleaseImport {
         let id: String
         let name: String
         let version: String
+        var iconPNG: Data? = nil
     }
 
     static let requestInstalledApps = Notification.Name("LCGitSourceRequestInstalledApps")
@@ -127,6 +128,16 @@ extension GitReleaseImport {
         if let encoded = try? JSONEncoder().encode(entries) {
             defaults.set(encoded, forKey: receiptsKey)
         }
+    }
+
+    static func verifiedInstalledArtwork(for asset: Asset, release: Release, receipts: [Receipt],
+                                         installed: [InstalledApp]) -> Data? {
+        guard let receipt = receipt(for: asset, release: release, among: receipts),
+              !receipt.selection.tag.isEmpty, receipt.installedVersion != nil else { return nil }
+        let matches = installed.filter { $0.id == receipt.bundleIdentifier }
+        guard matches.count == 1, matches.first?.version == receipt.installedVersion,
+              let data = matches.first?.iconPNG, data.count <= 128 * 1024 else { return nil }
+        return data
     }
 
     static func expectedBundle(for selection: Selection, defaults: UserDefaults = .standard) -> String? {

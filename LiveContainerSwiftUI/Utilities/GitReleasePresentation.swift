@@ -6,12 +6,17 @@ extension GitReleaseImport {
         let summary: String?
         let icon: URL?
         let publisher: String?
+        var publisherIcon: URL? = nil
+
+        /// A source may use publisher/repository avatar; an app card may not.
+        var sourceIcon: URL? { icon ?? publisherIcon }
 
         func preservingMissingFields(from previous: Presentation?) -> Presentation {
             Presentation(repositoryName: repositoryName ?? previous?.repositoryName,
                          summary: summary ?? previous?.summary,
                          icon: icon ?? previous?.icon,
-                         publisher: publisher ?? previous?.publisher)
+                         publisher: publisher ?? previous?.publisher,
+                         publisherIcon: publisherIcon ?? previous?.publisherIcon)
         }
 
         var isComplete: Bool { repositoryName != nil && summary != nil && icon != nil && publisher != nil }
@@ -32,12 +37,16 @@ extension GitReleaseImport {
     private struct RepositoryFile: Decodable {
         let name: String
         let download_url: URL?
+        let type: String?
     }
 
     private struct GitLabFile: Decodable {
-        let name: String
+        let name: String?
         let type: String
+        let path: String?
     }
+
+    private struct GitHubTree: Decodable { let tree: [GitLabFile] }
 
     // Metadata is optional and never blocks loading the release or changing sources.
     static func loadPresentation(_ repository: Repository, session: URLSession = GitProviderAPI.session) async -> Presentation {
@@ -45,29 +54,45 @@ extension GitReleaseImport {
             guard let project = try? await loadGitLabProject(repository, session: session, allowCached: true) else {
                 return Presentation(repositoryName: nil, summary: nil, icon: nil, publisher: nil)
             }
-            let avatar = project.avatar_url.flatMap {
-                $0.scheme == "https" && $0.host == "gitlab.com" && $0.user == nil && $0.password == nil && $0.port == nil
-                ? $0 : nil
+            let avatar = project.avatar_url.flatMap { value -> URL? in
+                let resolved = value.scheme == nil
+                    ? URL(string: value.relativeString, relativeTo: URL(string: "https://gitlab.com"))?.absoluteURL : value
+                guard let url = resolved, url.scheme == "https", url.host == "gitlab.com",
+                      url.user == nil, url.password == nil, url.port == nil,
+                      url.path.hasPrefix("/uploads/-/system/project/avatar/" + String(project.id) + "/") else { return nil }
+                return url
             }
             let summary = sourceSummary(project.description)
             async let readmeSummary = summary == nil ? gitLabReadmeSummary(project.id, session: session) : nil
-            async let repositoryIcon = avatar == nil ? gitLabIcon(project.id, session: session) : nil
+            async let repositoryIcon = gitLabIcon(project.id, session: session)
             let (fallbackSummary, fallbackIcon) = await (readmeSummary, repositoryIcon)
             return Presentation(repositoryName: project.name, summary: summary ?? fallbackSummary,
-                                icon: avatar ?? fallbackIcon, publisher: project.namespace?.name ?? repository.owner)
+                                icon: fallbackIcon, publisher: project.namespace?.name ?? repository.owner, publisherIcon: avatar)
         }
         let api = URL(string: "https://api.github.com/repos/\(repository.slug)")!
         async let details = metadata(RepositoryDetails.self, from: api, session: session)
         async let files = metadata([RepositoryFile].self, from: api.appendingPathComponent("contents/app"), session: session)
         let (repo, entries) = await (details, files)
-        let names = ["AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "AppIcon.png", "icon.png"]
+        let names = conventionalIconNames
         let canonical = repo?.full_name.flatMap { try? Repository("https://github.com/" + $0) } ?? repository
         let prefix = "/\(canonical.slug.lowercased())/"
-        let appIcon = names.lazy.compactMap { name in
-            entries?.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.download_url
-        }.first { url in
-            url.scheme == "https" && url.host == "raw.githubusercontent.com"
-                && url.path.lowercased().hasPrefix(prefix)
+        func chooseIcon(_ files: [RepositoryFile]?) -> URL? {
+            names.lazy.compactMap { name in
+                files?.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame && $0.type != "dir" })?.download_url
+            }.first { url in
+                url.scheme == "https" && url.host == "raw.githubusercontent.com"
+                    && url.user == nil && url.password == nil && url.port == nil
+                    && url.path.lowercased().hasPrefix(prefix)
+            }
+        }
+        var appIcon = chooseIcon(entries)
+        if appIcon == nil, let branch = repo?.default_branch,
+           let encoded = branch.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.~"))),
+           let treeURL = URL(string: "https://api.github.com/repos/" + canonical.slug + "/git/trees/" + encoded + "?recursive=1"),
+           let tree = await metadata(GitHubTree.self, from: treeURL, session: session),
+           let path = conventionalIconPath(tree.tree.compactMap { $0.type == "blob" ? $0.path : nil }),
+           let encodedPath = encodedRepositoryPath(path) {
+            appIcon = URL(string: "https://raw.githubusercontent.com/" + canonical.slug + "/" + encoded + "/" + encodedPath)
         }
         let avatar = repo?.owner.avatar_url.flatMap { url in
             url.scheme == "https" && url.host == "avatars.githubusercontent.com" ? url : nil
@@ -83,7 +108,7 @@ extension GitReleaseImport {
             }
         }
         return Presentation(repositoryName: repo?.name, summary: summary ?? fallback,
-                            icon: appIcon ?? avatar, publisher: repo?.owner.login)
+                            icon: appIcon, publisher: repo?.owner.login, publisherIcon: avatar)
     }
 
     // Public same-project metadata only: never attach a saved provider token to
@@ -124,26 +149,95 @@ extension GitReleaseImport {
         return URL(string: "https://gitlab.com/api/v4/projects/\(projectID)/repository/files/\(encoded)/raw?ref=HEAD")
     }
 
-    private static func gitLabTree(_ projectID: Int, directory: String, session: URLSession) async -> [GitLabFile] {
+    private static func gitLabTree(_ projectID: Int, directory: String, session: URLSession, recursive: Bool = false) async -> [GitLabFile] {
         var url = URLComponents(string: "https://gitlab.com/api/v4/projects/\(projectID)/repository/tree")!
         url.queryItems = [.init(name: "ref", value: "HEAD"), .init(name: "path", value: directory), .init(name: "per_page", value: "100")]
+        if recursive { url.queryItems?.append(.init(name: "recursive", value: "true")) }
         guard let endpoint = url.url, let data = await publicData(endpoint, maxBytes: 64 * 1024, session: session),
               let files = try? JSONDecoder().decode([GitLabFile].self, from: data) else { return [] }
         return files.filter { $0.type == "blob" }
     }
 
+    static func iconInitials(_ title: String) -> String {
+        let words = title.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        guard let first = words.first else { return "?" }
+        if words.count > 1 { return String((String(first.prefix(1)) + String(words[1].prefix(1))).uppercased().prefix(2)) }
+        return String(first.uppercased().prefix(2))
+    }
+
+    static let conventionalIconNames = [
+        "AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "AppIcon.png",
+        "app-icon.png", "app_icon.png", "icon.png", "AppIcon1024.png",
+        "app-icon.jpg", "icon.jpg", "icon.jpeg", "icon.webp"
+    ]
+
+    static func publishedIcon(for filename: String?, among candidates: [URL]) -> URL? {
+        let names: [String]
+        if let filename {
+            let stem = (filename as NSString).deletingPathExtension
+            var variants: [String] = []
+            for ext in ["png", "jpg", "jpeg", "webp"] {
+                variants.append("\(stem).\(ext)")
+                variants.append("\(stem).icon.\(ext)")
+                variants.append("\(stem)-icon.\(ext)")
+            }
+            names = variants
+        } else { names = conventionalIconNames }
+        for name in names {
+            let matches = Set(candidates.filter { $0.lastPathComponent.caseInsensitiveCompare(name) == .orderedSame })
+            if matches.count == 1 { return matches.first }
+            if matches.count > 1 { return nil }
+        }
+        return nil
+    }
+
+    static func encodedRepositoryPath(_ path: String) -> String? {
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count <= 24, components.allSatisfy({
+            !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") && !$0.contains("%")
+                && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        }) else { return nil }
+        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.~"))
+        let encoded = components.compactMap { $0.addingPercentEncoding(withAllowedCharacters: safe) }
+        return encoded.count == components.count ? encoded.joined(separator: "/") : nil
+    }
+
+    /// Prefer root/app artwork, then a unique conventional app icon in an
+    /// app icon asset catalog. Never choose an arbitrary screenshot or logo.
+    static func conventionalIconPath(_ paths: [String]) -> String? {
+        let valid = paths.filter { encodedRepositoryPath($0) != nil }
+        for directory in ["app/", ""] {
+            for name in conventionalIconNames {
+                let matches = valid.filter { $0.caseInsensitiveCompare(directory + name) == .orderedSame }
+                if matches.count == 1 { return matches.first }
+            }
+        }
+        let catalogs = valid.filter { path in
+            path.split(separator: "/").dropLast().contains { $0.caseInsensitiveCompare("AppIcon.appiconset") == .orderedSame }
+        }
+        for name in conventionalIconNames {
+            let matches = catalogs.filter { ($0 as NSString).lastPathComponent.caseInsensitiveCompare(name) == .orderedSame }
+            if matches.count == 1 { return matches.first }
+            if matches.count > 1 { return nil }
+        }
+        return nil
+    }
+
     private static func gitLabIcon(_ projectID: Int, session: URLSession) async -> URL? {
-        let names = ["AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "AppIcon.png", "icon.png"]
+        let names = conventionalIconNames
         for directory in ["app", ""] {
             let files = await gitLabTree(projectID, directory: directory, session: session)
             if let name = names.lazy.compactMap({ preferred in
-                files.first { $0.name.caseInsensitiveCompare(preferred) == .orderedSame }?.name
+                files.first { $0.name?.caseInsensitiveCompare(preferred) == .orderedSame }?.name
             }).first {
                 let path = directory.isEmpty ? name : "\(directory)/\(name)"
                 return gitLabRawFileURL(projectID, path: path)
             }
         }
-        return nil
+        let recursive = await gitLabTree(projectID, directory: "", session: session, recursive: true)
+        guard let path = conventionalIconPath(recursive.compactMap(\.path)) else { return nil }
+        return gitLabRawFileURL(projectID, path: path)
     }
 
     private static func gitLabReadmeSummary(_ projectID: Int, session: URLSession) async -> String? {

@@ -77,6 +77,9 @@ extension GitReleaseImport {
         let published = clock.date(from: release.released_at) ?? ISO8601DateFormatter().date(from: release.released_at)
         guard let published, published <= Date() else { throw LookupError.notFound }
 
+        let imageURLs = release.assets.links.map(\.url).filter {
+            ["png", "jpg", "jpeg", "webp"].contains($0.pathExtension.lowercased()) && isGitLabAssetURL($0, project: project)
+        }
         var found = Set<String>()
         let assets = release.assets.links.compactMap { link -> Asset? in
             // Check the underlying link as well as the direct-release alias. Neither
@@ -109,10 +112,12 @@ extension GitReleaseImport {
             let invalidCompanion = companions.count > 1 ? "invalid" : nil
             return Asset(name: filename, state: "uploaded", browser_download_url: url,
                          digest: invalidCompanion, originalURL: base,
-                         checksumURL: companions.count == 1 ? companions[0].url : nil)
+                         checksumURL: companions.count == 1 ? companions[0].url : nil,
+                         iconURL: publishedIcon(for: filename, among: imageURLs))
         }
         guard !assets.isEmpty else { throw LookupError.noIPA }
-        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets, published_at: published, repositoryURL: "https://gitlab.com/" + project.path_with_namespace)
+        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets, published_at: published, repositoryURL: "https://gitlab.com/" + project.path_with_namespace,
+                       iconURL: publishedIcon(for: nil, among: imageURLs))
     }
 
     private static func isGitLabAssetURL(_ url: URL, project: GitLabProject) -> Bool {

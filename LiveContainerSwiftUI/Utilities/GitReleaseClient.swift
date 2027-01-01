@@ -113,7 +113,19 @@ extension GitReleaseImport {
                 && filenames.insert(asset.name).inserted
         }
         guard !assets.isEmpty else { throw LookupError.noIPA }
-        return Release(tag_name: release.tag_name, draft: false, prerelease: false, assets: assets.map { Asset(name: $0.name, state: $0.state, browser_download_url: $0.browser_download_url, digest: $0.digest) },
-                       published_at: release.published_at, repositoryURL: repository.sourceURL.absoluteString)
+        let imageURLs = release.assets.compactMap { asset -> URL? in
+            let url = asset.browser_download_url
+            guard asset.state == "uploaded", ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()),
+                  url.scheme == "https", url.host == "github.com", url.user == nil, url.password == nil,
+                  url.port == nil, url.query == nil, url.fragment == nil,
+                  url.path.lowercased().hasPrefix(prefix), url.lastPathComponent == asset.name,
+                  url.pathComponents.dropFirst(5).dropLast().joined(separator: "/") == release.tag_name else { return nil }
+            return url
+        }
+        return Release(tag_name: release.tag_name, draft: false, prerelease: false,
+                       assets: assets.map { Asset(name: $0.name, state: $0.state, browser_download_url: $0.browser_download_url,
+                                                 digest: $0.digest, iconURL: publishedIcon(for: $0.name, among: imageURLs)) },
+                       published_at: release.published_at, repositoryURL: repository.sourceURL.absoluteString,
+                       iconURL: publishedIcon(for: nil, among: imageURLs))
     }
 }

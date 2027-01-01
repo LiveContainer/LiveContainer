@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import UIKit
 
 struct LCTabView: View {
     @State private var showHiddenAppsPage = false
@@ -112,11 +113,25 @@ struct LCTabView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: GitReleaseImport.requestInstalledApps)) { _ in
             // Sources is a separately compiled add-on. Do not include hidden apps.
+            let trackedIDs = Set(GitReleaseImport.receipts(from: UserDefaults.standard.data(forKey: GitReleaseImport.receiptsKey) ?? Data())
+                .values.filter { !$0.selection.tag.isEmpty && $0.installedVersion != nil }.map(\.bundleIdentifier))
             let apps: [GitReleaseImport.InstalledApp] = DataManager.shared.model.apps.compactMap { model in
                 let info = model.appInfo
                 guard let id = info.bundleIdentifier(), id != "Unknown",
                       let name = info.displayName(), let version = info.version() else { return nil }
-                return GitReleaseImport.InstalledApp(id: id, name: name, version: version)
+                var artwork: Data?
+                // Reuse the exact icon displayed on Apps only for automatically
+                // tracked visible bundles. No guest archive is opened or installed.
+                if trackedIDs.contains(id), let icon = info.iconIsDarkIcon(false) {
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = 1
+                    let size = CGSize(width: 120, height: 120)
+                    let data = UIGraphicsImageRenderer(size: size, format: format).pngData { _ in
+                        icon.draw(in: CGRect(origin: .zero, size: size))
+                    }
+                    if data.count <= 128 * 1024 { artwork = data }
+                }
+                return GitReleaseImport.InstalledApp(id: id, name: name, version: version, iconPNG: artwork)
             }
             guard let payload = try? JSONEncoder().encode(apps) else { return }
             DispatchQueue.main.async {

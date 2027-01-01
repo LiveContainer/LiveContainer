@@ -285,14 +285,16 @@ enum GitReleaseImport {
         let digest: String?
         let originalURL: URL?
         let checksumURL: URL?
+        let iconURL: URL?
 
-        init(name: String, state: String, browser_download_url: URL, digest: String? = nil, originalURL: URL? = nil, checksumURL: URL? = nil) {
+        init(name: String, state: String, browser_download_url: URL, digest: String? = nil, originalURL: URL? = nil, checksumURL: URL? = nil, iconURL: URL? = nil) {
             self.name = name
             self.state = state
             self.browser_download_url = browser_download_url
             self.digest = digest
             self.originalURL = originalURL
             self.checksumURL = checksumURL
+            self.iconURL = iconURL
         }
 
         var integrity: Integrity { Integrity(publishedDigest: digest) }
@@ -305,5 +307,6 @@ enum GitReleaseImport {
         let assets: [Asset]
         let published_at: Date?
         var repositoryURL: String? = nil
+        var iconURL: URL? = nil
     }
 }

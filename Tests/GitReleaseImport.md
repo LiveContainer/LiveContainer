@@ -31,7 +31,8 @@ sources still use their existing entry points.
   source retain separate receipts; an update still requires a unique matching
   variant. Legacy receipts are read in their original format and migrated on
   the next recorded install. A signed source install records the bundle identifier
-  and the packaged version. An app installed from Files can be linked explicitly.
+  and the packaged version. The source UI does not offer manual linking; already
+  recorded and uniquely matched receipts continue to drive update detection.
   The Sources add-on requests the current visible Apps snapshot; removed,
   hidden, and ambiguous duplicate installs do not produce update claims.
 - For updates, prefer an exact filename. Otherwise match exactly one asset
@@ -92,7 +93,7 @@ On an iPhone:
 ### Direct download and manual-install regression
 
 - On Apps → Install from URL, paste a tagged GitHub release IPA or a GitLab project release IPA. “Add to Sources” appears before Install. Enable it, install, and verify the repository appears in Sources. Plain HTTPS IPA links do not show that choice.
-- With DroidDeck 0.3.24 listed as the latest release, manually replace it with a 0.3.21 IPA. Sources should show installed 0.3.21 next to latest 0.3.24 and offer Update. If this is the first install from Files and no receipt exists, use “Link Installed App” on the DroidDeck IPA card once. This links a known bundle ID and does not install anything.
+- With DroidDeck 0.3.24 listed as the latest release, manually replace it with a 0.3.21 IPA. Sources should show installed 0.3.21 next to latest 0.3.24 and offer Update. If no receipt exists, install from the verified Git source to establish the automatic association. No manual-link control is shown.
 - Update and return to Sources; the update indication should clear. An uninstalled app, a mismatched bundle ID, and a different IPA variant must not inherit the update indication.
 - Direct GitHub tagged/latest and GitLab project/generic package URLs resolve to a verified public release and its exact published asset. Latest aliases are downloaded using the resolved immutable tagged link, and pasted query parameters are not sent to download endpoints. Numeric GitLab project identity is verified through the provider API. If a direct Git release-like URL cannot be matched to verified release metadata, do not install it as an ordinary unverified direct link.
 - Turn Add to Sources OFF, then ON, for a GitHub asset with a published SHA-256: both installs must enforce the same digest. Tracking only controls receipt creation. When verified metadata has no checksum, the existing warning appears regardless of tracking.
@@ -113,3 +114,17 @@ On an iPhone:
   project and exact release asset URL must be verified via the provider API.
   Older attachments without a release tag cannot be resolved unless present in
   latest release metadata. Unpublished or ambiguous links fail safely.
+
+### Source artwork and update association
+
+- Source rows use published app artwork before repository/project avatars. Owner
+  avatars are header-only, never substitute for app artwork. Release icons can
+  explicitly match an IPA filename; a general repository app icon is used on an
+  app card only for a single-asset release. For independently installed apps,
+  a tracked unique bundle may reuse the existing Apps icon (bounded PNG).
+- Git sources without artwork use a native readable initials tile in both light
+  and dark appearances. No arbitrary images are downloaded or inferred from
+  screenshots, filenames, unrelated apps, or owner avatars.
+- Verify multiple Wrath IPA cards still appear independently and no source card
+  exposes a manual linking button or sheet. GitHub, GitLab and AltStore source
+  installs retain their existing verified update flow.

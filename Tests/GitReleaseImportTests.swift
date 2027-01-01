@@ -437,6 +437,44 @@ struct GitReleaseImportTests {
         precondition(pinned.assets[0].browser_download_url.absoluteString == numericAttachment)
         print("PASS: exact GitLab project attachments, canonical pinned alias, tracking and malformed/cross-project rejection")
 
+        // Artwork hierarchy is explicit: app art vs repository/publisher avatar,
+        // exact asset association vs a unique conventional single-app image.
+        let publisherAvatar = URL(string: "https://avatars.githubusercontent.com/u/123")!
+        let publisherOnly = Lookup.Presentation(repositoryName: "Name", summary: "Description",
+                                                 icon: nil, publisher: "Owner", publisherIcon: publisherAvatar)
+        precondition(publisherOnly.sourceIcon == publisherAvatar && publisherOnly.icon == nil)
+        let appArt = URL(string: "https://raw.githubusercontent.com/Example/Project/main/app/icon.png")!
+        let appPresentation = Lookup.Presentation(repositoryName: "Name", summary: "Description",
+                                                  icon: appArt, publisher: "Owner", publisherIcon: publisherAvatar)
+        precondition(appPresentation.sourceIcon == appArt && appPresentation.icon == appArt)
+        precondition(unavailable.preservingMissingFields(from: appPresentation) == appPresentation)
+        precondition(Lookup.iconInitials("Wrath-compatibility") == "WC")
+        precondition(Lookup.iconInitials("Bông Yeu") == "BY")
+        precondition(Lookup.iconInitials("  ") == "?")
+        precondition(Lookup.conventionalIconPath(["app/AppIcon60x60@3x.png", "icon.png"]) == "app/AppIcon60x60@3x.png")
+        precondition(Lookup.conventionalIconPath(["Demo/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png"]) ==
+                     "Demo/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png")
+        precondition(Lookup.conventionalIconPath(["docs/icon.png", "screenshots/screen.png"]) == nil)
+        precondition(Lookup.conventionalIconPath(["A/AppIcon.appiconset/icon.png", "B/AppIcon.appiconset/icon.png"]) == nil)
+        precondition(Lookup.encodedRepositoryPath("../icon.png") == nil)
+        precondition(Lookup.encodedRepositoryPath("Some App/icon.png") == "Some%20App/icon.png")
+        let iconReleaseData = try release([asset("Base.ipa"), asset("Base.png"), asset("AppIcon.png"),
+                                           asset("Other.ipa"), asset("Other.png", slug: "Other/Project")])
+        let iconRelease = try Lookup.decode(iconReleaseData, response: response(), repository: repo)
+        precondition(iconRelease.assets.count == 2 && iconRelease.assets[0].iconURL?.lastPathComponent == "Base.png")
+        precondition(iconRelease.assets[1].iconURL == nil && iconRelease.iconURL?.lastPathComponent == "AppIcon.png")
+        let iconPayload = Data([1, 2, 3])
+        let iconApp = Lookup.InstalledApp(id: "test.manic", name: "Manic", version: "2.0.2", iconPNG: iconPayload)
+        precondition(Lookup.verifiedInstalledArtwork(for: phone, release: manic, receipts: [manicReceipt], installed: [iconApp]) == iconPayload)
+        precondition(Lookup.verifiedInstalledArtwork(for: watch, release: manic, receipts: [manicReceipt], installed: [iconApp]) == nil)
+        precondition(Lookup.verifiedInstalledArtwork(for: phone, release: manic, receipts: [manicReceipt], installed: [iconApp, iconApp]) == nil)
+        precondition(Lookup.verifiedInstalledArtwork(for: phone, release: manic, receipts: [manicReceipt],
+            installed: [.init(id: iconApp.id, name: iconApp.name, version: "2.1.0", iconPNG: iconPayload)]) == nil)
+        let manualIconReceipt = Lookup.Receipt(selection: .init(repository: manicSelection.repository, asset: phone.name,
+                                               tag: "", publishedAt: nil), bundleIdentifier: iconApp.id, installedVersion: iconApp.version)
+        precondition(Lookup.verifiedInstalledArtwork(for: phone, release: manic, receipts: [manualIconReceipt], installed: [iconApp]) == nil)
+        print("PASS: app artwork vs publisher avatar, exact release images, conventional icon paths, safe tracked installed artwork, initials")
+
         if CommandLine.arguments.contains("--gitlab-ipa") {
             let repo = try Lookup.Repository("https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver")
             let release = try await Lookup.load(repo)

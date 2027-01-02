@@ -11,9 +11,6 @@
 
 Crowdin Project: [![Crowdin](https://badges.crowdin.net/livecontainer/localized.svg)](https://crowdin.com/project/livecontainer) &nbsp;| &nbsp; Documentation:[livecontainer.github.io](https://livecontainer.github.io/docs/intro)
 
-> [!NOTE]
-> This fork adds GitHub repository sources: paste a GitHub repository URL in Sources to browse and install IPA assets from its releases.
-
 # LiveContainer
 
 - LiveContainer is an app launcher (not emulator or hypervisor) that allows you to run iOS apps inside it.

@@ -178,7 +178,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
         
         sources.append(SourceItem(url: normalizedURL, isLoading: true))
         persistSources()
-        await refreshSource(url: normalizedURL)
+        await refreshSource(url: normalizedURL, force: true)
         return nil
     }
     
@@ -189,22 +189,32 @@ final class AltStoreSourcesViewModel: ObservableObject {
     }
     
     func refreshSource(_ item: SourceItem) async {
-        await refreshSource(url: item.url)
+        await refreshSource(url: item.url, force: true)
     }
     
-    func refreshAllSources() async {
+    func refreshAllSources(force: Bool = false) async {
         guard !sources.isEmpty else {
             return
         }
         isRefreshingAll = true
         for url in sources.map({ $0.url }) {
-            await refreshSource(url: url)
+            await refreshSource(url: url, force: force)
         }
         isRefreshingAll = false
     }
     
-    private func refreshSource(url: URL) async {
+    private func refreshSource(url: URL, force: Bool = false) async {
         guard let index = sources.firstIndex(where: { $0.url == url }) else {
+            return
+        }
+        // GitHub's unauthenticated API allows 60 requests/hour: serve a
+        // fresh (<30 min) cache instead of refetching on every tab open.
+        if !force, GitHubSourceManager.isGitHubURL(url),
+           let cached = cachedData(for: url), isCacheFresh(for: url),
+           let source = try? AltStoreSourceLoader.decode(from: cached, baseURL: url) {
+            sources[index].source = source
+            sources[index].isLoading = false
+            sources[index].error = nil
             return
         }
         sources[index].isLoading = true
@@ -250,6 +260,9 @@ final class AltStoreSourcesViewModel: ObservableObject {
     }
     
     private func normalizeSourceURL(from rawValue: String) -> URL? {
+        if let gitHubURL = GitHubSourceManager.canonicalURL(from: rawValue) {
+            return gitHubURL
+        }
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return nil
@@ -268,6 +281,14 @@ final class AltStoreSourcesViewModel: ObservableObject {
 }
 
 private extension AltStoreSourcesViewModel {
+    func isCacheFresh(for url: URL, maxAge: TimeInterval = 30 * 60) -> Bool {
+        guard let fileURL = cacheFileURL(for: url),
+              let modified = try? FileManager.default
+                .attributesOfItem(atPath: fileURL.path)[.modificationDate] as? Date
+        else { return false }
+        return Date().timeIntervalSince(modified) < maxAge
+    }
+
     func cachedData(for url: URL) -> Data? {
         guard let fileURL = cacheFileURL(for: url) else { return nil }
         return try? Data(contentsOf: fileURL)
@@ -320,6 +341,10 @@ private extension AltStoreSourcesViewModel {
 
 enum AltStoreSourceLoader {
     static func load(from url: URL) async throws -> (AltStoreSource, Data) {
+        if let repository = GitHubSourceManager.parse(url.absoluteString) {
+            let data = try await GitHubSourceManager.loadSourceData(for: repository)
+            return (try decode(from: data, baseURL: url), data)
+        }
         let (data, response) = try await URLSession.shared.data(from: url)
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
@@ -564,7 +589,7 @@ struct LCSourcesView: View {
                         ProgressView()
                     } else {
                         Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
-                            Task { await viewModel.refreshAllSources() }
+                            Task { await viewModel.refreshAllSources(force: true) }
                         }
                     }
                 }
@@ -768,7 +793,7 @@ private struct ManageSourcesSheet: View {
                 
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
-                        TextField("https://example.com/source.json", text: $manualSourceValue)
+                        TextField("https://example.com/source.json or https://github.com/owner/repo", text: $manualSourceValue)
                             .textContentType(.URL)
                             .keyboardType(.URL)
                             .autocapitalization(.none)

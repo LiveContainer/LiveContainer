@@ -1,0 +1,38 @@
+workflows:
+  livecontainer-github-source:
+    name: LiveContainer GitHub Source
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        scheme: LiveContainer
+        archive_path: archive
+    scripts:
+      - name: Show toolchain
+        script: |
+          xcodebuild -version
+          swift --version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Archive
+        script: |
+          set -o pipefail
+          xcodebuild archive \
+            -archivePath "$archive_path" \
+            -scheme "$scheme" \
+            -project LiveContainer.xcodeproj \
+            -sdk iphoneos \
+            -arch arm64 \
+            -configuration Release
+      - name: Create IPAs
+        script: sh .github/build_github.sh
+      - name: Verify GitHub Source is embedded
+        script: |
+          unzip -p LiveContainer.ipa 'Payload/LiveContainer.app/Frameworks/LCSourceManagerAddOn.dylib' > /tmp/LCSourceManagerAddOn.dylib
+          strings /tmp/LCSourceManagerAddOn.dylib | grep -F 'api.github.com'
+          strings /tmp/LCSourceManagerAddOn.dylib | grep -F 'GitHubSourceManager'
+          shasum -a 256 LiveContainer.ipa 'LiveContainer+SideStore.ipa' | tee SHA256SUMS.txt
+          ls -lh LiveContainer.ipa 'LiveContainer+SideStore.ipa'
+    artifacts:
+      - LiveContainer.ipa
+      - LiveContainer+SideStore.ipa
+      - SHA256SUMS.txt

@@ -187,6 +187,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				LCSourceManagerAddOn/Extensions.swift,
+				LCSourceManagerAddOn/GitHubSourceManager.swift,
 				LCSourceManagerAddOn/LCAltStoreSourcesView.swift,
 				"LCSourceManagerAddOn/LCSourceManagerAddOn-Bridging-Header.h",
 				LCSourceManagerAddOn/LCSourceManagerAddOnMain.m,

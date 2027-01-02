@@ -68,11 +68,11 @@ static id SSSceneObserver;
 @implementation NSBundle(SideStoreHooks)
 
 + (NSString*)hook_appbundleIdentifier {
-    return @"com.kdt.livecontainer";
+    return @"com.zxoh.livecontainer";
 }
 
 + (NSString*)hook_storeAppBundleIdentifier {
-    return @"com.kdt.livecontainer";
+    return @"com.zxoh.livecontainer";
 }
 
 - (NSString*)hook_altstoreAppGroup {

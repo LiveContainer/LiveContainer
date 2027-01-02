@@ -103,7 +103,7 @@ void hook_discoverPlugInsForAttributes(id self, SEL _cmd, NSDictionary* attribut
     }
     if (!liveProcessBundleId) {
         // can't find liveprocess, we might be in LC2, or liveprocess is not installed, attempt to guess LC1's LiveProcess extension
-        liveProcessBundleId = [[@"com.kdt.livecontainer" stringByAppendingPathExtension:LCSharedUtils.teamIdentifier]
+        liveProcessBundleId = [[@"com.zxoh.livecontainer" stringByAppendingPathExtension:LCSharedUtils.teamIdentifier]
                               stringByAppendingPathExtension:@"LiveProcess"];
     }
     NSDictionary* newAttributes = @{@"NSExtensionIdentifier":liveProcessBundleId};

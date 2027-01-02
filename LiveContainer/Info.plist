@@ -4,7 +4,7 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.kdt.livecontainer.bgtask.*</string>
+		<string>com.zxoh.livecontainer.bgtask.*</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
@@ -45,7 +45,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.kdt.livecontainer.urlscheme</string>
+			<string>com.zxoh.livecontainer.urlscheme</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>livecontainer</string>
